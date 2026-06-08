@@ -1,0 +1,17 @@
+{
+  "name": "callpilot",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "backend",
+    "frontend",
+    "infra"
+  ],
+  "scripts": {
+    "dev": "npm -w frontend run dev",
+    "build": "npm -w frontend run build",
+    "typecheck": "npm -w backend run typecheck && npm -w infra run typecheck && npm -w frontend run typecheck",
+    "synth": "npm -w infra run synth",
+    "deploy": "npm -w infra run deploy"
+  }
+}

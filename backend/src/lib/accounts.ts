@@ -1,0 +1,209 @@
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import {
+  DynamoDBDocumentClient,
+  GetCommand,
+  QueryCommand,
+  UpdateCommand,
+} from "@aws-sdk/lib-dynamodb";
+
+const TABLE_NAME = process.env.TABLE_NAME ?? "";
+
+const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
+  marshallOptions: { removeUndefinedValues: true },
+});
+
+export type Tier = "none" | "starter" | "pro" | "scale" | "comped";
+
+export interface Account {
+  userId: string;
+  email: string;
+  /** Customer profile the voice agent can use on calls (e.g. to book under a name). */
+  name?: string;
+  callbackNumber?: string;
+  /** Reusable knowledge/context applied to every call (account-level KB). */
+  knowledge?: string;
+  tier: Tier;
+  /** Seconds of call time allowed in the current billing period (1 token = 300s). */
+  secondsQuota: number;
+  /** Seconds of call time consumed in the current billing period. */
+  secondsUsed: number;
+  /** True for promo-comped accounts — bypasses quota entirely. */
+  comped: boolean;
+  stripeCustomerId?: string;
+  stripeSubscriptionId?: string;
+  currentPeriodEnd?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 1 token = 5 minutes = 300 seconds. Plans grant whole tokens. */
+export const TOKEN_SECONDS = 300;
+
+export const TIER_SECONDS: Record<Tier, number> = {
+  none: 0,
+  starter: 10 * TOKEN_SECONDS, // 50 min
+  pro: 100 * TOKEN_SECONDS, //   500 min
+  scale: 1000 * TOKEN_SECONDS, // 5000 min
+  comped: 1_000_000 * TOKEN_SECONDS,
+};
+
+function accountKey(userId: string) {
+  return { PK: `USER#${userId}`, SK: "ACCOUNT" };
+}
+
+function clean(item: Record<string, unknown>): Account {
+  const { PK, SK, GSI2PK, type, ...rest } = item;
+  return rest as unknown as Account;
+}
+
+/** Fetch the account, creating a default (tier `none`, 0 quota) on first access. */
+export async function getOrCreateAccount(userId: string, email: string): Promise<Account> {
+  const existing = await getAccount(userId);
+  if (existing) return existing;
+
+  const now = new Date().toISOString();
+  const account: Account = {
+    userId,
+    email,
+    tier: "none",
+    secondsQuota: 0,
+    secondsUsed: 0,
+    comped: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+  // Conditional put avoids clobbering a record created by a concurrent request.
+  await doc.send(
+    new UpdateCommand({
+      TableName: TABLE_NAME,
+      Key: accountKey(userId),
+      UpdateExpression:
+        "SET #type = :type, userId = :userId, email = if_not_exists(email, :email), tier = if_not_exists(tier, :tier), secondsQuota = if_not_exists(secondsQuota, :zero), secondsUsed = if_not_exists(secondsUsed, :zero), comped = if_not_exists(comped, :false), createdAt = if_not_exists(createdAt, :now), updatedAt = :now",
+      ExpressionAttributeNames: { "#type": "type" },
+      ExpressionAttributeValues: {
+        ":type": "account",
+        ":userId": userId,
+        ":email": email,
+        ":tier": "none",
+        ":zero": 0,
+        ":false": false,
+        ":now": now,
+      },
+    }),
+  );
+  return (await getAccount(userId)) ?? account;
+}
+
+export async function getAccount(userId: string): Promise<Account | null> {
+  const res = await doc.send(new GetCommand({ TableName: TABLE_NAME, Key: accountKey(userId) }));
+  return res.Item ? clean(res.Item) : null;
+}
+
+export async function findAccountByStripeCustomer(customerId: string): Promise<Account | null> {
+  const res = await doc.send(
+    new QueryCommand({
+      TableName: TABLE_NAME,
+      IndexName: "GSI2",
+      KeyConditionExpression: "GSI2PK = :pk",
+      ExpressionAttributeValues: { ":pk": `STRIPE#${customerId}` },
+      Limit: 1,
+    }),
+  );
+  const item = res.Items?.[0];
+  return item ? clean(item) : null;
+}
+
+/** Apply a subscription change (from Stripe) or a promo comp. */
+export async function setSubscription(
+  userId: string,
+  attrs: {
+    tier: Tier;
+    secondsQuota: number;
+    comped?: boolean;
+    resetUsage?: boolean;
+    stripeCustomerId?: string;
+    stripeSubscriptionId?: string | null;
+    currentPeriodEnd?: string | null;
+  },
+): Promise<void> {
+  const names: Record<string, string> = { "#tier": "tier", "#type": "type" };
+  const values: Record<string, unknown> = {
+    ":tier": attrs.tier,
+    ":quota": attrs.secondsQuota,
+    ":type": "account",
+    ":now": new Date().toISOString(),
+  };
+  const sets = ["#tier = :tier", "secondsQuota = :quota", "#type = :type", "updatedAt = :now"];
+
+  if (attrs.resetUsage) {
+    values[":zero"] = 0;
+    sets.push("secondsUsed = :zero");
+  }
+  if (attrs.comped !== undefined) {
+    values[":comped"] = attrs.comped;
+    sets.push("comped = :comped");
+  }
+  if (attrs.stripeCustomerId) {
+    values[":cust"] = attrs.stripeCustomerId;
+    values[":gsi2"] = `STRIPE#${attrs.stripeCustomerId}`;
+    sets.push("stripeCustomerId = :cust", "GSI2PK = :gsi2");
+  }
+  if (attrs.stripeSubscriptionId !== undefined) {
+    values[":sub"] = attrs.stripeSubscriptionId ?? null;
+    sets.push("stripeSubscriptionId = :sub");
+  }
+  if (attrs.currentPeriodEnd !== undefined) {
+    values[":cpe"] = attrs.currentPeriodEnd ?? null;
+    sets.push("currentPeriodEnd = :cpe");
+  }
+
+  await doc.send(
+    new UpdateCommand({
+      TableName: TABLE_NAME,
+      Key: accountKey(userId),
+      UpdateExpression: `SET ${sets.join(", ")}`,
+      ExpressionAttributeNames: names,
+      ExpressionAttributeValues: values,
+    }),
+  );
+}
+
+/** Update the customer profile (name / callback number / knowledge) used on calls. */
+export async function updateProfile(
+  userId: string,
+  attrs: { name?: string; callbackNumber?: string; knowledge?: string },
+): Promise<void> {
+  await doc.send(
+    new UpdateCommand({
+      TableName: TABLE_NAME,
+      Key: accountKey(userId),
+      UpdateExpression: "SET #name = :name, callbackNumber = :cb, knowledge = :kn, updatedAt = :now",
+      ExpressionAttributeNames: { "#name": "name" },
+      ExpressionAttributeValues: {
+        ":name": attrs.name ?? null,
+        ":cb": attrs.callbackNumber ?? null,
+        ":kn": attrs.knowledge ?? null,
+        ":now": new Date().toISOString(),
+      },
+    }),
+  );
+}
+
+/** Atomically add consumed call seconds; returns the new total. */
+export async function incrementSecondsUsed(userId: string, by: number): Promise<number> {
+  const res = await doc.send(
+    new UpdateCommand({
+      TableName: TABLE_NAME,
+      Key: accountKey(userId),
+      UpdateExpression: "ADD secondsUsed :n SET updatedAt = :now",
+      ExpressionAttributeValues: { ":n": Math.round(by), ":now": new Date().toISOString() },
+      ReturnValues: "UPDATED_NEW",
+    }),
+  );
+  return (res.Attributes?.secondsUsed as number) ?? 0;
+}
+
+export function secondsRemaining(account: Account): number {
+  if (account.comped) return Number.POSITIVE_INFINITY;
+  return Math.max(0, (account.secondsQuota ?? 0) - (account.secondsUsed ?? 0));
+}

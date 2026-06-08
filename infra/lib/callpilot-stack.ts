@@ -1,0 +1,350 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import * as cdk from "aws-cdk-lib";
+import * as apigwv2 from "aws-cdk-lib/aws-apigatewayv2";
+import { HttpJwtAuthorizer } from "aws-cdk-lib/aws-apigatewayv2-authorizers";
+import { HttpLambdaIntegration } from "aws-cdk-lib/aws-apigatewayv2-integrations";
+import * as cloudfront from "aws-cdk-lib/aws-cloudfront";
+import * as cognito from "aws-cdk-lib/aws-cognito";
+import * as origins from "aws-cdk-lib/aws-cloudfront-origins";
+import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
+import * as events from "aws-cdk-lib/aws-events";
+import * as targets from "aws-cdk-lib/aws-events-targets";
+import * as lambda from "aws-cdk-lib/aws-lambda";
+import * as nodejs from "aws-cdk-lib/aws-lambda-nodejs";
+import * as s3 from "aws-cdk-lib/aws-s3";
+import * as s3deploy from "aws-cdk-lib/aws-s3-deployment";
+import { Construct } from "constructs";
+
+const HANDLERS_DIR = path.join(__dirname, "../../backend/src/handlers");
+const FRONTEND_DIST = path.join(__dirname, "../../frontend/dist");
+const LOCK_FILE = path.join(__dirname, "../../package-lock.json");
+
+function requireEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) {
+    // Allow `cdk synth` without secrets; deploys should set them via .env.
+    console.warn(`⚠️  Missing env var ${name} — Lambdas will fail at runtime until it is set and redeployed.`);
+    return "";
+  }
+  return value;
+}
+
+export class CallPilotStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+
+    // ── DynamoDB (single table) ──────────────────────────────────────────
+    const table = new dynamodb.Table(this, "Table", {
+      partitionKey: { name: "PK", type: dynamodb.AttributeType.STRING },
+      sortKey: { name: "SK", type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      removalPolicy: cdk.RemovalPolicy.DESTROY, // dev/MVP — switch to RETAIN for prod
+    });
+    // List tasks by recency.
+    table.addGlobalSecondaryIndex({
+      indexName: "GSI1",
+      partitionKey: { name: "GSI1PK", type: dynamodb.AttributeType.STRING },
+      sortKey: { name: "GSI1SK", type: dynamodb.AttributeType.STRING },
+    });
+    // Look up a call by ElevenLabs conversation id (webhook path).
+    table.addGlobalSecondaryIndex({
+      indexName: "GSI2",
+      partitionKey: { name: "GSI2PK", type: dynamodb.AttributeType.STRING },
+    });
+    // Due schedules by next-run time (scheduler tick).
+    table.addGlobalSecondaryIndex({
+      indexName: "GSI3",
+      partitionKey: { name: "GSI3PK", type: dynamodb.AttributeType.STRING },
+      sortKey: { name: "GSI3SK", type: dynamodb.AttributeType.STRING },
+    });
+
+    // ── Secrets / config (from .env; use Secrets Manager in production) ──
+    const anthropicApiKey = requireEnv("ANTHROPIC_API_KEY");
+    const elevenLabsApiKey = requireEnv("ELEVENLABS_API_KEY");
+    const elevenLabsAgentId = requireEnv("ELEVENLABS_AGENT_ID");
+    const elevenLabsPhoneNumberId = requireEnv("ELEVENLABS_PHONE_NUMBER_ID");
+    const elevenLabsWebhookSecret = requireEnv("ELEVENLABS_WEBHOOK_SECRET");
+    const stripeSecretKey = requireEnv("STRIPE_SECRET_KEY");
+    const stripeWebhookSecret = requireEnv("STRIPE_WEBHOOK_SECRET");
+    const stripePriceStarter = requireEnv("STRIPE_PRICE_STARTER");
+    const stripePricePro = requireEnv("STRIPE_PRICE_PRO");
+    const stripePriceScale = requireEnv("STRIPE_PRICE_SCALE");
+    const adminPromoCode = requireEnv("ADMIN_PROMO_CODE");
+    const twilioAccountSid = requireEnv("TWILIO_ACCOUNT_SID");
+    const twilioAuthToken = requireEnv("TWILIO_AUTH_TOKEN");
+
+    const stripeEnv = {
+      STRIPE_SECRET_KEY: stripeSecretKey,
+      STRIPE_PRICE_STARTER: stripePriceStarter,
+      STRIPE_PRICE_PRO: stripePricePro,
+      STRIPE_PRICE_SCALE: stripePriceScale,
+    };
+
+    // ── Cognito ──────────────────────────────────────────────────────────
+    const userPool = new cognito.UserPool(this, "UserPool", {
+      selfSignUpEnabled: true,
+      signInAliases: { email: true },
+      autoVerify: { email: true },
+      standardAttributes: { email: { required: true, mutable: false } },
+      passwordPolicy: {
+        minLength: 8,
+        requireLowercase: true,
+        requireUppercase: true,
+        requireDigits: true,
+      },
+      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      removalPolicy: cdk.RemovalPolicy.DESTROY, // dev/MVP
+    });
+    const userPoolClient = userPool.addClient("WebClient", {
+      authFlows: { userSrp: true, userPassword: true },
+      preventUserExistenceErrors: true,
+      idTokenValidity: cdk.Duration.hours(8),
+      accessTokenValidity: cdk.Duration.hours(8),
+      refreshTokenValidity: cdk.Duration.days(30),
+    });
+
+    const issuer = `https://cognito-idp.${this.region}.amazonaws.com/${userPool.userPoolId}`;
+    const authorizer = new HttpJwtAuthorizer("JwtAuthorizer", issuer, {
+      jwtAudience: [userPoolClient.userPoolClientId],
+    });
+
+    // ── Frontend hosting (created early so the app URL is available to the
+    //    billing Lambdas for Stripe redirect targets) ─────────────────────
+    const siteBucket = new s3.Bucket(this, "SiteBucket", {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      autoDeleteObjects: true,
+    });
+    const distribution = new cloudfront.Distribution(this, "Distribution", {
+      defaultBehavior: {
+        origin: origins.S3BucketOrigin.withOriginAccessControl(siteBucket),
+        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+      },
+      defaultRootObject: "index.html",
+      // SPA routing: serve index.html for unknown paths.
+      errorResponses: [
+        { httpStatus: 403, responseHttpStatus: 200, responsePagePath: "/index.html" },
+        { httpStatus: 404, responseHttpStatus: 200, responsePagePath: "/index.html" },
+      ],
+    });
+    const appUrl = `https://${distribution.distributionDomainName}`;
+
+    // ── Lambdas ──────────────────────────────────────────────────────────
+    const makeFn = (name: string, entryFile: string, opts?: Partial<nodejs.NodejsFunctionProps>) =>
+      new nodejs.NodejsFunction(this, name, {
+        entry: path.join(HANDLERS_DIR, entryFile),
+        handler: "handler",
+        runtime: lambda.Runtime.NODEJS_20_X,
+        architecture: lambda.Architecture.ARM_64,
+        memorySize: 512,
+        timeout: cdk.Duration.seconds(29),
+        depsLockFilePath: fs.existsSync(LOCK_FILE) ? LOCK_FILE : undefined,
+        bundling: { minify: true, target: "node20", sourceMap: false },
+        ...opts,
+        environment: { TABLE_NAME: table.tableName, ...opts?.environment },
+      });
+
+    // Claude-calling functions run async with generous timeouts.
+    const planFn = makeFn("PlanTaskFn", "planTask.ts", {
+      timeout: cdk.Duration.minutes(5),
+      environment: {
+        ANTHROPIC_API_KEY: anthropicApiKey,
+        // planTask now auto-launches the calls after planning.
+        ELEVENLABS_API_KEY: elevenLabsApiKey,
+        ELEVENLABS_AGENT_ID: elevenLabsAgentId,
+        ELEVENLABS_PHONE_NUMBER_ID: elevenLabsPhoneNumberId,
+      },
+    });
+    const reportFn = makeFn("GenerateReportFn", "generateReport.ts", {
+      timeout: cdk.Duration.minutes(10),
+      environment: { ANTHROPIC_API_KEY: anthropicApiKey },
+    });
+
+    const createTaskFn = makeFn("CreateTaskFn", "createTask.ts", {
+      environment: { PLAN_FUNCTION_NAME: planFn.functionName },
+    });
+    const listTasksFn = makeFn("ListTasksFn", "listTasks.ts");
+    // getTask reconciles in-flight calls against ElevenLabs and may trigger the
+    // report, so it needs the ElevenLabs key + report function.
+    const getTaskFn = makeFn("GetTaskFn", "getTask.ts", {
+      environment: {
+        ELEVENLABS_API_KEY: elevenLabsApiKey,
+        REPORT_FUNCTION_NAME: reportFn.functionName,
+      },
+    });
+    const webhookFn = makeFn("ElevenLabsWebhookFn", "elevenLabsWebhook.ts", {
+      environment: {
+        ELEVENLABS_WEBHOOK_SECRET: elevenLabsWebhookSecret,
+        REPORT_FUNCTION_NAME: reportFn.functionName,
+      },
+    });
+
+    // Conversational intake (Claude) — short, synchronous turns.
+    const intakeFn = makeFn("IntakeFn", "intake.ts", {
+      timeout: cdk.Duration.seconds(29),
+      environment: { ANTHROPIC_API_KEY: anthropicApiKey },
+    });
+
+    // Streams a call's recording from ElevenLabs to the owner.
+    const getCallAudioFn = makeFn("GetCallAudioFn", "getCallAudio.ts", {
+      environment: { ELEVENLABS_API_KEY: elevenLabsApiKey },
+    });
+
+    // Cancel an in-progress call (manual hang up).
+    const cancelCallFn = makeFn("CancelCallFn", "cancelCall.ts", {
+      environment: {
+        TWILIO_ACCOUNT_SID: twilioAccountSid,
+        TWILIO_AUTH_TOKEN: twilioAuthToken,
+        REPORT_FUNCTION_NAME: reportFn.functionName,
+      },
+    });
+
+    // Budget monitor — ends calls that exceed their time budget (runs every minute).
+    const sweepCallsFn = makeFn("SweepCallsFn", "sweepCalls.ts", {
+      timeout: cdk.Duration.minutes(2),
+      environment: {
+        TWILIO_ACCOUNT_SID: twilioAccountSid,
+        TWILIO_AUTH_TOKEN: twilioAuthToken,
+        ELEVENLABS_API_KEY: elevenLabsApiKey,
+        REPORT_FUNCTION_NAME: reportFn.functionName,
+      },
+    });
+    new events.Rule(this, "SweepSchedule", {
+      schedule: events.Schedule.rate(cdk.Duration.minutes(1)),
+      targets: [new targets.LambdaFunction(sweepCallsFn)],
+    });
+
+    // Account + billing.
+    const getMeFn = makeFn("GetMeFn", "getMe.ts");
+    const updateProfileFn = makeFn("UpdateProfileFn", "updateProfile.ts");
+    const checkoutFn = makeFn("CreateCheckoutFn", "createCheckout.ts", {
+      environment: { ...stripeEnv, APP_URL: appUrl },
+    });
+    const portalFn = makeFn("CreatePortalFn", "createPortal.ts", {
+      environment: { ...stripeEnv, APP_URL: appUrl },
+    });
+    const promoFn = makeFn("RedeemPromoFn", "redeemPromo.ts", {
+      environment: { ADMIN_PROMO_CODE: adminPromoCode },
+    });
+
+    // Scheduling (one-time + recurring cron).
+    const createScheduleFn = makeFn("CreateScheduleFn", "createSchedule.ts");
+    const listSchedulesFn = makeFn("ListSchedulesFn", "listSchedules.ts");
+    const deleteScheduleFn = makeFn("DeleteScheduleFn", "deleteSchedule.ts");
+    const runSchedulesFn = makeFn("RunSchedulesFn", "runSchedules.ts", {
+      timeout: cdk.Duration.minutes(2),
+      environment: { PLAN_FUNCTION_NAME: planFn.functionName },
+    });
+    new events.Rule(this, "ScheduleTick", {
+      schedule: events.Schedule.rate(cdk.Duration.minutes(1)),
+      targets: [new targets.LambdaFunction(runSchedulesFn)],
+    });
+    const stripeWebhookFn = makeFn("StripeWebhookFn", "stripeWebhook.ts", {
+      environment: { ...stripeEnv, STRIPE_WEBHOOK_SECRET: stripeWebhookSecret },
+    });
+
+    for (const fn of [
+      planFn,
+      reportFn,
+      createTaskFn,
+      listTasksFn,
+      getTaskFn,
+      webhookFn,
+      intakeFn,
+      getCallAudioFn,
+      cancelCallFn,
+      sweepCallsFn,
+      getMeFn,
+      updateProfileFn,
+      checkoutFn,
+      portalFn,
+      promoFn,
+      stripeWebhookFn,
+      createScheduleFn,
+      listSchedulesFn,
+      deleteScheduleFn,
+      runSchedulesFn,
+    ]) {
+      table.grantReadWriteData(fn);
+    }
+    planFn.grantInvoke(createTaskFn);
+    planFn.grantInvoke(runSchedulesFn);
+    reportFn.grantInvoke(webhookFn);
+    reportFn.grantInvoke(getTaskFn);
+    reportFn.grantInvoke(sweepCallsFn);
+    reportFn.grantInvoke(cancelCallFn);
+
+    // ── HTTP API ─────────────────────────────────────────────────────────
+    const api = new apigwv2.HttpApi(this, "Api", {
+      apiName: "callpilot-api",
+      corsPreflight: {
+        allowOrigins: ["*"],
+        allowMethods: [apigwv2.CorsHttpMethod.ANY],
+        allowHeaders: ["*"],
+      },
+    });
+
+    // Authenticated routes (Cognito JWT required).
+    const authed: { path: string; method: apigwv2.HttpMethod; id: string; fn: nodejs.NodejsFunction }[] = [
+      { path: "/me", method: apigwv2.HttpMethod.GET, id: "GetMeInt", fn: getMeFn },
+      { path: "/me/profile", method: apigwv2.HttpMethod.PUT, id: "ProfileInt", fn: updateProfileFn },
+      { path: "/tasks", method: apigwv2.HttpMethod.POST, id: "CreateTaskInt", fn: createTaskFn },
+      { path: "/tasks", method: apigwv2.HttpMethod.GET, id: "ListTasksInt", fn: listTasksFn },
+      { path: "/tasks/{taskId}", method: apigwv2.HttpMethod.GET, id: "GetTaskInt", fn: getTaskFn },
+      { path: "/tasks/{taskId}/calls/{callId}/audio", method: apigwv2.HttpMethod.GET, id: "CallAudioInt", fn: getCallAudioFn },
+      { path: "/tasks/{taskId}/calls/{callId}/cancel", method: apigwv2.HttpMethod.POST, id: "CancelCallInt", fn: cancelCallFn },
+      { path: "/intake", method: apigwv2.HttpMethod.POST, id: "IntakeInt", fn: intakeFn },
+      { path: "/schedules", method: apigwv2.HttpMethod.POST, id: "CreateSchedInt", fn: createScheduleFn },
+      { path: "/schedules", method: apigwv2.HttpMethod.GET, id: "ListSchedInt", fn: listSchedulesFn },
+      { path: "/schedules/{scheduleId}", method: apigwv2.HttpMethod.DELETE, id: "DeleteSchedInt", fn: deleteScheduleFn },
+      { path: "/billing/checkout", method: apigwv2.HttpMethod.POST, id: "CheckoutInt", fn: checkoutFn },
+      { path: "/billing/portal", method: apigwv2.HttpMethod.POST, id: "PortalInt", fn: portalFn },
+      { path: "/billing/promo", method: apigwv2.HttpMethod.POST, id: "PromoInt", fn: promoFn },
+    ];
+    for (const r of authed) {
+      api.addRoutes({
+        path: r.path,
+        methods: [r.method],
+        integration: new HttpLambdaIntegration(r.id, r.fn),
+        authorizer,
+      });
+    }
+
+    // Public webhook routes (verified by signature, not JWT).
+    api.addRoutes({
+      path: "/webhooks/elevenlabs",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: new HttpLambdaIntegration("WebhookInt", webhookFn),
+    });
+    api.addRoutes({
+      path: "/webhooks/stripe",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: new HttpLambdaIntegration("StripeWebhookInt", stripeWebhookFn),
+    });
+
+    // ── Publish the built frontend (bucket + distribution created above) ──
+    // Only deploy site assets if the frontend has been built.
+    if (fs.existsSync(FRONTEND_DIST)) {
+      new s3deploy.BucketDeployment(this, "DeploySite", {
+        sources: [s3deploy.Source.asset(FRONTEND_DIST)],
+        destinationBucket: siteBucket,
+        distribution,
+        distributionPaths: ["/*"],
+      });
+    } else {
+      cdk.Annotations.of(this).addWarning(
+        "frontend/dist not found — run `npm run build` in frontend/ and redeploy to publish the web app.",
+      );
+    }
+
+    // ── Outputs ──────────────────────────────────────────────────────────
+    new cdk.CfnOutput(this, "ApiUrl", { value: api.apiEndpoint });
+    new cdk.CfnOutput(this, "ElevenLabsWebhookUrl", { value: `${api.apiEndpoint}/webhooks/elevenlabs` });
+    new cdk.CfnOutput(this, "StripeWebhookUrl", { value: `${api.apiEndpoint}/webhooks/stripe` });
+    new cdk.CfnOutput(this, "WebUrl", { value: appUrl });
+    new cdk.CfnOutput(this, "UserPoolId", { value: userPool.userPoolId });
+    new cdk.CfnOutput(this, "UserPoolClientId", { value: userPoolClient.userPoolClientId });
+  }
+}

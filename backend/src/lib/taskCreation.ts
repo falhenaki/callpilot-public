@@ -1,0 +1,79 @@
+import { randomUUID } from "node:crypto";
+import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
+import { getOrCreateAccount, secondsRemaining } from "./accounts";
+import { putCall, putTask } from "./ddb";
+import { isValidLanguage, isValidVoiceId } from "./elevenlabs";
+import type { Business, Call, Task } from "./types";
+
+const lambda = new LambdaClient({});
+const MIN_SECONDS = 60;
+
+export class QuotaError extends Error {}
+
+export interface CreateTaskInput {
+  userId: string;
+  email: string;
+  description: string;
+  businesses: Business[];
+  voiceId?: string;
+  language?: string;
+  context?: string;
+  scheduleId?: string;
+  previousCallsContext?: string;
+}
+
+/**
+ * Create a task + its pending calls and kick off planning (which auto-launches
+ * the calls). Shared by the HTTP create handler and the scheduler. Throws
+ * QuotaError if the account is out of minutes.
+ */
+export async function createAndPlanTask(input: CreateTaskInput): Promise<Task> {
+  const account = await getOrCreateAccount(input.userId, input.email);
+  if (!account.comped && secondsRemaining(account) < MIN_SECONDS) {
+    throw new QuotaError("Out of call minutes");
+  }
+
+  const voiceId = input.voiceId && isValidVoiceId(input.voiceId) ? input.voiceId : undefined;
+  const language = input.language && isValidLanguage(input.language) ? input.language : "en";
+
+  const now = new Date().toISOString();
+  const task: Task = {
+    taskId: randomUUID(),
+    userId: input.userId,
+    title: input.description.length > 64 ? `${input.description.slice(0, 61)}...` : input.description,
+    description: input.description,
+    status: "planning",
+    ...(voiceId ? { voiceId } : {}),
+    language,
+    ...(input.context ? { context: input.context } : {}),
+    ...(input.scheduleId ? { scheduleId: input.scheduleId } : {}),
+    ...(input.previousCallsContext ? { previousCallsContext: input.previousCallsContext } : {}),
+    createdAt: now,
+    updatedAt: now,
+  };
+  await putTask(task);
+
+  await Promise.all(
+    input.businesses.map((b) => {
+      const call: Call = {
+        taskId: task.taskId,
+        callId: randomUUID(),
+        businessName: b.name,
+        phoneNumber: b.phoneNumber,
+        status: "pending",
+        createdAt: now,
+        updatedAt: now,
+      };
+      return putCall(call);
+    }),
+  );
+
+  await lambda.send(
+    new InvokeCommand({
+      FunctionName: process.env.PLAN_FUNCTION_NAME,
+      InvocationType: "Event",
+      Payload: JSON.stringify({ taskId: task.taskId }),
+    }),
+  );
+  return task;
+}

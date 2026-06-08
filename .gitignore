@@ -1,0 +1,12 @@
+node_modules/
+dist/
+cdk.out/
+.env
+.env.local
+*.local
+.DS_Store
+*.log
+
+# Local call recordings (personal data) and installed third-party skills
+recordings/
+.agents/
