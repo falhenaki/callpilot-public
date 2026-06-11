@@ -1,23 +1,47 @@
+import { Check, X } from "lucide-react";
 import type { CallStatus, TaskStatus } from "../types";
+import { cn } from "@/lib/utils";
 
-const STYLES: Record<TaskStatus | CallStatus, { label: string; className: string; pulse?: boolean }> = {
-  planning: { label: "Planning", className: "bg-amber-100 text-amber-800", pulse: true },
-  ready: { label: "Ready to call", className: "bg-sky-100 text-sky-800" },
-  pending: { label: "Pending", className: "bg-stone-200 text-stone-700" },
-  calling: { label: "On the phone", className: "bg-violet-100 text-violet-800", pulse: true },
-  generating_report: { label: "Writing report", className: "bg-amber-100 text-amber-800", pulse: true },
-  completed: { label: "Completed", className: "bg-emerald-100 text-emerald-800" },
-  failed: { label: "Failed", className: "bg-red-100 text-red-800" },
+type Kind = "active" | "done" | "fail" | "idle";
+
+const STYLES: Record<TaskStatus | CallStatus, { label: string; kind: Kind }> = {
+  planning: { label: "Planning", kind: "active" },
+  ready: { label: "Ready to call", kind: "idle" },
+  pending: { label: "Pending", kind: "idle" },
+  calling: { label: "On the phone", kind: "active" },
+  generating_report: { label: "Writing report", kind: "active" },
+  completed: { label: "Completed", kind: "done" },
+  failed: { label: "Failed", kind: "fail" },
 };
 
-export default function StatusBadge({ status }: { status: TaskStatus | CallStatus }) {
+const KIND_CLS: Record<Kind, string> = {
+  active: "border-foreground/20 bg-foreground/[0.04] text-foreground",
+  done: "border-border bg-secondary text-foreground",
+  fail: "border-destructive/30 bg-destructive/10 text-destructive",
+  idle: "border-border bg-secondary text-muted-foreground",
+};
+
+export default function StatusBadge({
+  status,
+  label,
+}: {
+  status: TaskStatus | CallStatus;
+  label?: string;
+}) {
   const style = STYLES[status];
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${style.className}`}
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium",
+        KIND_CLS[style.kind],
+      )}
     >
-      {style.pulse && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />}
-      {style.label}
+      {style.kind === "active" && (
+        <span className="size-1.5 animate-pulse rounded-full bg-current motion-reduce:animate-none" />
+      )}
+      {style.kind === "done" && <Check className="size-3" aria-hidden="true" />}
+      {style.kind === "fail" && <X className="size-3" aria-hidden="true" />}
+      {label ?? style.label}
     </span>
   );
 }

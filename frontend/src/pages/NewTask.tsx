@@ -24,11 +24,11 @@ const FIRST_TURN: IntakeResponse = {
 const reduceMotion = () =>
   typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600";
+const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 const REG_INPUT =
-  "w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500";
+  "w-full rounded-lg border border-input px-3 py-2 text-sm focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/40";
 const REG_BTN =
-  "w-full rounded-lg bg-emerald-600 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50";
+  "w-full rounded-lg bg-foreground py-2.5 text-sm font-semibold text-background hover:bg-foreground/90 disabled:opacity-50";
 
 export default function NewTask() {
   const navigate = useNavigate();
@@ -276,18 +276,25 @@ export default function NewTask() {
   const maxBiz =
     account?.comped || account?.tier === "scale" ? 10 : account?.tier === "pro" ? 5 : 1;
   const multiBlocked = callCount > maxBiz;
+
+  // Live Task Brief values.
+  const voiceName = VOICES.find((v) => v.id === voiceId)?.label ?? "Default voice";
+  const langName = LANGUAGES.find((l) => l.code === language)?.label ?? language;
+  const whenLabel =
+    scheduleMode === "now" ? "Call now" : scheduleMode === "later" ? "Scheduled" : "Recurring";
   const budgetCalls = budget
     ? Math.max(1, Math.floor(Number(budget) / MIN_BILLABLE_MINUTES))
     : callCount;
 
   return (
-    <div className="mx-auto max-w-2xl">
+    <div className="mx-auto grid max-w-5xl gap-6 lg:grid-cols-[1fr_300px] lg:items-start">
+      <div className="min-w-0">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-semibold">New task</h1>
         {history.length > 1 && (
           <button
             onClick={startOver}
-            className={`rounded text-xs font-medium text-stone-500 hover:text-stone-800 ${FOCUS}`}
+            className={`rounded text-xs font-medium text-muted-foreground hover:text-foreground ${FOCUS}`}
           >
             ↺ Start over
           </button>
@@ -298,7 +305,7 @@ export default function NewTask() {
       <div
         ref={scrollRef}
         aria-live="polite"
-        className="mt-4 max-h-[55vh] min-h-[38vh] space-y-3 overflow-y-auto overscroll-contain rounded-xl border border-stone-200 bg-white p-4"
+        className="mt-4 max-h-[55vh] min-h-[38vh] space-y-3 overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-4"
       >
         {history.map((turn, i) => (
           <Bubble key={i} role={turn.role} text={turn.content} />
@@ -331,8 +338,8 @@ export default function NewTask() {
                     onClick={() => toggle(opt)}
                     className={`rounded-full border px-3 py-1.5 text-sm transition ${FOCUS} ${
                       selected.includes(opt)
-                        ? "border-emerald-500 bg-emerald-50 text-emerald-700"
-                        : "border-stone-300 bg-white text-stone-700 hover:border-emerald-400"
+                        ? "border-foreground bg-secondary text-foreground"
+                        : "border-input bg-card text-foreground hover:border-foreground/40"
                     }`}
                   >
                     {selected.includes(opt) ? "✓ " : ""}
@@ -342,7 +349,7 @@ export default function NewTask() {
                   <button
                     key={opt}
                     onClick={() => answer(opt)}
-                    className={`rounded-full border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-700 transition hover:border-emerald-400 hover:bg-emerald-50 ${FOCUS}`}
+                    className={`rounded-full border border-input bg-card px-3 py-1.5 text-sm text-foreground transition hover:border-foreground/40 hover:bg-secondary ${FOCUS}`}
                   >
                     {opt}
                   </button>
@@ -354,7 +361,7 @@ export default function NewTask() {
           {current.allowMultiple && selected.length > 0 && (
             <button
               onClick={() => answer(selected.join(", "))}
-              className={`rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 ${FOCUS}`}
+              className={`rounded-lg bg-foreground px-4 py-2 text-sm font-semibold text-background hover:bg-foreground/90 ${FOCUS}`}
             >
               Continue with {selected.length} selected
             </button>
@@ -376,12 +383,12 @@ export default function NewTask() {
                 autoComplete="off"
                 enterKeyHint="send"
                 placeholder={current.options.length > 0 ? "Or type your own answer…" : "Type your answer…"}
-                className={`flex-1 rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500`}
+                className={`flex-1 rounded-lg border border-input px-3 py-2 text-sm focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/40`}
               />
               <button
                 type="submit"
                 disabled={!text.trim()}
-                className={`rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 ${FOCUS}`}
+                className={`rounded-lg bg-foreground px-4 py-2 text-sm font-semibold text-background hover:bg-foreground/90 disabled:opacity-50 ${FOCUS}`}
               >
                 Send
               </button>
@@ -392,9 +399,9 @@ export default function NewTask() {
 
       {/* Final confirmation */}
       {!loading && done && current?.task && (
-        <div className="mt-4 rounded-xl border border-emerald-200 bg-white p-5 shadow-sm">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-emerald-700">Ready to go</h2>
-          <p className="mt-2 text-pretty text-sm text-stone-700">{current.task.description}</p>
+        <div className="mt-4 rounded-xl border border-border bg-card p-5 shadow-sm">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-foreground">Ready to go</h2>
+          <p className="mt-2 text-pretty text-sm text-foreground">{current.task.description}</p>
 
           <ul className="mt-3 space-y-1 text-sm">
             {current.task.businesses.map((b, i) => (
@@ -402,7 +409,7 @@ export default function NewTask() {
                 <span className="min-w-0 truncate font-medium" translate="no">
                   {b.name}
                 </span>
-                <span className="tabular-nums text-stone-500" translate="no">
+                <span className="tabular-nums text-muted-foreground" translate="no">
                   {b.phoneNumber}
                 </span>
               </li>
@@ -437,14 +444,14 @@ export default function NewTask() {
             </div>
           )}
 
-          <label className="mt-4 block text-sm font-medium text-stone-700" htmlFor="language">
+          <label className="mt-4 block text-sm font-medium text-foreground" htmlFor="language">
             Call language
           </label>
           <select
             id="language"
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+            className="mt-1 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/40"
           >
             {LANGUAGES.map((l) => (
               <option key={l.code} value={l.code}>
@@ -454,7 +461,7 @@ export default function NewTask() {
           </select>
 
           <fieldset className="mt-4">
-            <legend className="text-sm font-medium text-stone-700">Assistant voice</legend>
+            <legend className="text-sm font-medium text-foreground">Assistant voice</legend>
             <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
               {VOICES.map((v) => (
                 <button
@@ -464,19 +471,19 @@ export default function NewTask() {
                   onClick={() => setVoiceId(v.id)}
                   className={`rounded-lg border px-3 py-2 text-left transition ${FOCUS} ${
                     voiceId === v.id
-                      ? "border-emerald-500 bg-emerald-50"
-                      : "border-stone-300 bg-white hover:border-emerald-400"
+                      ? "border-foreground bg-secondary"
+                      : "border-input bg-card hover:border-foreground/40"
                   }`}
                 >
                   <span className="block text-sm font-medium">{v.label}</span>
-                  <span className="block text-xs text-stone-500">{v.note}</span>
+                  <span className="block text-xs text-muted-foreground">{v.note}</span>
                 </button>
               ))}
             </div>
           </fieldset>
 
-          <label className="mt-4 block text-sm font-medium text-stone-700" htmlFor="context">
-            Anything the assistant should know? <span className="font-normal text-stone-400">(optional)</span>
+          <label className="mt-4 block text-sm font-medium text-foreground" htmlFor="context">
+            Anything the assistant should know? <span className="font-normal text-muted-foreground">(optional)</span>
           </label>
           <textarea
             id="context"
@@ -484,11 +491,11 @@ export default function NewTask() {
             onChange={(e) => setContext(e.target.value)}
             rows={2}
             placeholder="Account #, reference info, talking points the agent can use…"
-            className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+            className="mt-1 w-full rounded-lg border border-input px-3 py-2 text-sm focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/40"
           />
 
           <fieldset className="mt-4">
-            <legend className="text-sm font-medium text-stone-700">When?</legend>
+            <legend className="text-sm font-medium text-foreground">When?</legend>
             <div className="mt-2 flex gap-2">
               {(["now", "later", "repeat"] as const).map((m) => {
                 const locked = m !== "now" && !schedulingAllowed;
@@ -502,15 +509,15 @@ export default function NewTask() {
                     title={locked ? "Scheduling is a Pro feature" : undefined}
                     className={`flex flex-1 items-center justify-center gap-1 rounded-lg border px-3 py-2 text-sm transition ${FOCUS} ${
                       locked
-                        ? "cursor-not-allowed border-stone-200 bg-stone-50 text-stone-400"
+                        ? "cursor-not-allowed border-border bg-secondary/50 text-muted-foreground"
                         : scheduleMode === m
-                          ? "border-emerald-500 bg-emerald-50 text-emerald-700"
-                          : "border-stone-300 bg-white text-stone-700 hover:border-emerald-400"
+                          ? "border-foreground bg-secondary text-foreground"
+                          : "border-input bg-card text-foreground hover:border-foreground/40"
                     }`}
                   >
                     {m === "now" ? "Call now" : m === "later" ? "Schedule" : "Repeat"}
                     {locked && (
-                      <span className="rounded bg-stone-200 px-1 text-[9px] font-semibold uppercase text-stone-500">
+                      <span className="rounded bg-secondary px-1 text-[9px] font-semibold uppercase text-muted-foreground">
                         Pro
                       </span>
                     )}
@@ -519,10 +526,10 @@ export default function NewTask() {
               })}
             </div>
             {!schedulingAllowed && (
-              <p className="mt-2 text-xs text-stone-400">
+              <p className="mt-2 text-xs text-muted-foreground">
                 Scheduling & recurring calls are a{" "}
-                <span className="font-medium text-stone-500">Pro</span> feature —{" "}
-                <Link to="/pricing" className="text-emerald-700 hover:underline">
+                <span className="font-medium text-muted-foreground">Pro</span> feature —{" "}
+                <Link to="/pricing" className="text-foreground hover:underline">
                   see plans
                 </Link>
                 .
@@ -534,7 +541,7 @@ export default function NewTask() {
                 type="datetime-local"
                 value={runAt}
                 onChange={(e) => setRunAt(e.target.value)}
-                className="mt-3 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                className="mt-3 w-full rounded-lg border border-input px-3 py-2 text-sm focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/40"
               />
             )}
 
@@ -548,8 +555,8 @@ export default function NewTask() {
                       onClick={() => setCron(p.cron)}
                       className={`rounded-full border px-3 py-1 text-xs ${FOCUS} ${
                         cron === p.cron
-                          ? "border-emerald-500 bg-emerald-50 text-emerald-700"
-                          : "border-stone-300 text-stone-600 hover:border-emerald-400"
+                          ? "border-foreground bg-secondary text-foreground"
+                          : "border-input text-muted-foreground hover:border-foreground/40"
                       }`}
                     >
                       {p.label}
@@ -561,17 +568,17 @@ export default function NewTask() {
                   onChange={(e) => setCron(e.target.value)}
                   aria-label="Cron expression"
                   spellCheck={false}
-                  className="w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  className="w-full rounded-lg border border-input px-3 py-2 font-mono text-sm focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/40"
                 />
-                <p className="text-xs text-stone-400">
+                <p className="text-xs text-muted-foreground">
                   Cron expression (min hour day month weekday), evaluated in your timezone.
                 </p>
-                <label className="flex items-center gap-2 text-sm text-stone-700">
+                <label className="flex items-center gap-2 text-sm text-foreground">
                   <input
                     type="checkbox"
                     checked={rememberPrevious}
                     onChange={(e) => setRememberPrevious(e.target.checked)}
-                    className="rounded border-stone-300"
+                    className="rounded border-input"
                   />
                   Let the agent reference what happened on previous calls
                 </label>
@@ -580,9 +587,9 @@ export default function NewTask() {
           </fieldset>
 
           <div className="mt-4">
-            <label className="block text-sm font-medium text-stone-700" htmlFor="budget">
+            <label className="block text-sm font-medium text-foreground" htmlFor="budget">
               Spend limit for this task{" "}
-              <span className="font-normal text-stone-400">(minutes)</span>
+              <span className="font-normal text-muted-foreground">(minutes)</span>
             </label>
             <input
               id="budget"
@@ -594,16 +601,16 @@ export default function NewTask() {
                 budgetTouched.current = true;
                 setBudget(e.target.value);
               }}
-              className="mt-1 w-28 rounded-lg border border-stone-300 px-3 py-2 text-sm tabular-nums focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+              className="mt-1 w-28 rounded-lg border border-input px-3 py-2 text-sm tabular-nums focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/40"
             />
-            <p className="mt-1 text-xs text-stone-500">
+            <p className="mt-1 text-xs text-muted-foreground">
               The agent stops once it’s spent this many minutes — up to ~{budgetCalls} call
               {budgetCalls === 1 ? "" : "s"}. Each call counts at least {MIN_BILLABLE_MINUTES} minutes.
             </p>
           </div>
 
           {scheduleMode === "now" && (
-            <p className="mt-3 text-xs text-stone-500">
+            <p className="mt-3 text-xs text-muted-foreground">
               This will place {callCount} call{callCount === 1 ? "" : "s"}, drawing from your monthly
               minutes. Calls automatically end when the task budget or your balance runs out.
             </p>
@@ -614,7 +621,7 @@ export default function NewTask() {
               <p className="text-sm font-medium text-amber-900">{billingBlock}</p>
               <Link
                 to="/billing"
-                className={`mt-3 inline-block rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 ${FOCUS}`}
+                className={`mt-3 inline-block rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-background hover:bg-amber-700 ${FOCUS}`}
               >
                 Go to Billing →
               </Link>
@@ -625,7 +632,7 @@ export default function NewTask() {
             <button
               onClick={confirm}
               disabled={creating}
-              className={`mt-4 w-full rounded-lg bg-emerald-600 py-3 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 ${FOCUS}`}
+              className={`mt-4 w-full rounded-lg bg-foreground py-3 text-sm font-semibold text-background hover:bg-foreground/90 disabled:opacity-50 ${FOCUS}`}
             >
               {creating
                 ? "Working…"
@@ -636,9 +643,9 @@ export default function NewTask() {
                     : "Create recurring schedule"}
             </button>
           ) : (
-            <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50/60 p-4">
-              <p className="text-sm font-semibold text-stone-800">Last step — confirm it’s you</p>
-              <p className="mt-1 text-xs text-stone-500">
+            <div className="mt-4 rounded-lg border border-border bg-secondary/60 p-4">
+              <p className="text-sm font-semibold text-foreground">Last step — confirm it’s you</p>
+              <p className="mt-1 text-xs text-muted-foreground">
                 We just need this to call on your behalf and send you the report. Your first 2 calls
                 are free.
               </p>
@@ -672,13 +679,13 @@ export default function NewTask() {
                   <button type="submit" disabled={regBusy} className={REG_BTN}>
                     {regBusy ? "Creating…" : `Create account & place ${callCount === 1 ? "the call" : "the calls"}`}
                   </button>
-                  <p className="text-center text-[11px] text-stone-400">
+                  <p className="text-center text-[11px] text-muted-foreground">
                     8+ characters, with upper, lower, and a number.
                   </p>
                 </form>
               ) : (
                 <form onSubmit={verifyAndCall} className="mt-3 space-y-2">
-                  <p className="text-xs text-stone-500">
+                  <p className="text-xs text-muted-foreground">
                     Enter the code we emailed to <span className="font-medium">{regEmail}</span>.
                   </p>
                   <input
@@ -703,7 +710,7 @@ export default function NewTask() {
                   <button
                     type="button"
                     onClick={() => cognito.resendCode(regEmail.trim()).catch(() => {})}
-                    className="w-full text-[11px] text-stone-400 hover:text-stone-600"
+                    className="w-full text-[11px] text-muted-foreground hover:text-foreground"
                   >
                     Resend code
                   </button>
@@ -713,6 +720,72 @@ export default function NewTask() {
           )}
         </div>
       )}
+      </div>
+
+      {/* Task Brief — the live "receipt" of the conversation */}
+      <aside className="lg:sticky lg:top-8">
+        <div className="rounded-xl border border-border bg-card p-5">
+          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Task brief
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">Fills in as you answer.</p>
+
+          <div className="mt-4 space-y-4 text-sm">
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Goal
+              </p>
+              <p className="mt-1 text-pretty">
+                {done && current?.task ? (
+                  current.task.description
+                ) : (
+                  <span className="text-muted-foreground">Filling in as you answer…</span>
+                )}
+              </p>
+            </div>
+
+            {done && current?.task && current.task.businesses.length > 0 && (
+              <div className="border-t border-border pt-3">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Calling ({current.task.businesses.length})
+                </p>
+                <ul className="mt-1.5 space-y-1.5">
+                  {current.task.businesses.map((b, i) => (
+                    <li key={i} className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 truncate font-medium" translate="no">
+                        {b.name}
+                      </span>
+                      <span className="shrink-0 text-xs text-muted-foreground tabular-nums" translate="no">
+                        {b.phoneNumber}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {done && (
+              <div className="border-t border-border pt-3">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Voice · Language · When
+                </p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {[voiceName, langName, whenLabel, ...(budget ? [`${budget} min budget`] : [])].map(
+                    (chip) => (
+                      <span
+                        key={chip}
+                        className="rounded-full border border-border bg-secondary px-2 py-0.5 text-xs text-muted-foreground"
+                      >
+                        {chip}
+                      </span>
+                    ),
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </aside>
     </div>
   );
 }
@@ -727,13 +800,13 @@ function Stepper({ done }: { done: boolean }) {
           <span
             aria-hidden="true"
             className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-semibold ${
-              i <= active ? "bg-emerald-600 text-white" : "bg-stone-200 text-stone-500"
+              i <= active ? "bg-foreground text-background" : "bg-secondary text-muted-foreground"
             }`}
           >
             {i + 1}
           </span>
-          <span className={i === active ? "font-medium text-stone-800" : "text-stone-400"}>{s}</span>
-          {i < steps.length - 1 && <span aria-hidden="true" className="mx-1 h-px w-6 bg-stone-300" />}
+          <span className={i === active ? "font-medium text-foreground" : "text-muted-foreground"}>{s}</span>
+          {i < steps.length - 1 && <span aria-hidden="true" className="mx-1 h-px w-6 bg-border" />}
         </li>
       ))}
     </ol>
@@ -743,11 +816,11 @@ function Stepper({ done }: { done: boolean }) {
 function Typing() {
   return (
     <div className="flex justify-start" aria-label="Assistant is typing">
-      <div className="flex items-center gap-1 rounded-2xl bg-stone-100 px-4 py-3">
+      <div className="flex items-center gap-1 rounded-2xl bg-secondary px-4 py-3">
         {[0, 1, 2].map((i) => (
           <span
             key={i}
-            className="h-1.5 w-1.5 animate-bounce rounded-full bg-stone-400 motion-reduce:animate-none"
+            className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground motion-reduce:animate-none"
             style={{ animationDelay: `${i * 0.15}s` }}
           />
         ))}
@@ -762,7 +835,7 @@ function Bubble({ role, text }: { role: "agent" | "user" | "assistant"; text: st
     <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
       <div
         className={`max-w-[80%] whitespace-pre-wrap break-words rounded-2xl px-4 py-2 text-sm ${
-          isUser ? "bg-emerald-600 text-white" : "bg-stone-100 text-stone-800"
+          isUser ? "bg-foreground text-background" : "bg-secondary text-foreground"
         }`}
       >
         {text}

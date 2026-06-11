@@ -64,51 +64,101 @@ export default function Landing() {
             "text-foreground/[0.12]",
           )}
         />
-        <div className="relative mx-auto max-w-2xl text-center">
-          <Link
-            to="/pricing"
-            className="group inline-flex items-center gap-2 rounded-full border border-border bg-secondary/60 px-3 py-1 text-xs transition-colors hover:bg-secondary"
-          >
-            <span className="size-1.5 rounded-full bg-foreground" aria-hidden="true" />
-            <AnimatedShinyText className="text-xs">
-              Start free — your first 2 calls are on us
-            </AnimatedShinyText>
-            <ArrowRight
-              className="size-3 text-muted-foreground transition-transform group-hover:translate-x-0.5"
-              aria-hidden="true"
-            />
-          </Link>
-
-          <h1 className="mt-6 text-balance text-4xl font-semibold leading-[1.05] tracking-tight sm:text-6xl">
-            Let an AI make the phone calls you keep putting off.
-          </h1>
-          <p className="mx-auto mt-5 max-w-xl text-pretty text-lg text-muted-foreground">
-            Hand off the calls you keep dreading: a quote, a booking, a price you want talked down.
-            CallPilot’s voice agent dials the businesses, then reports back so you can just decide.
-          </p>
-
-          <form
-            onSubmit={startDraft}
-            className="mx-auto mt-8 flex max-w-xl flex-col gap-2 sm:flex-row"
-          >
-            <input
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              aria-label="Describe the call you want handled"
-              placeholder="What should CallPilot handle? e.g. “Get 3 quotes to fix my AC”"
-              className="h-12 flex-1 rounded-lg border border-input bg-background px-4 text-sm outline-none transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
-            />
-            <Button type="submit" size="lg" className="h-12 shrink-0">
-              Place this call
-              <ArrowRight className="size-4" aria-hidden="true" />
-            </Button>
-          </form>
-          <p className="mt-4 text-xs text-muted-foreground">
-            Start typing — no signup yet. 2 calls free, then $19/mo ·{" "}
-            <Link to="/pricing" className="underline-offset-4 hover:underline">
-              see pricing
+        <div className="relative mx-auto grid max-w-5xl items-center gap-10 lg:grid-cols-2 lg:gap-12">
+          {/* Left — copy + the input that IS the product */}
+          <div>
+            <Link
+              to="/pricing"
+              className="group inline-flex items-center gap-2 rounded-full border border-border bg-secondary/60 px-3 py-1 text-xs transition-colors hover:bg-secondary"
+            >
+              <span className="size-1.5 rounded-full bg-foreground" aria-hidden="true" />
+              <AnimatedShinyText className="text-xs">
+                Start free — your first 2 calls are on us
+              </AnimatedShinyText>
+              <ArrowRight
+                className="size-3 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+                aria-hidden="true"
+              />
             </Link>
-          </p>
+
+            <h1 className="mt-6 text-balance text-4xl font-semibold leading-[1.05] tracking-tight sm:text-5xl">
+              The AI that makes the calls you keep putting off.
+            </h1>
+            <p className="mt-5 max-w-md text-pretty text-lg text-muted-foreground">
+              Hand off a quote, a booking, a price you want talked down. CallPilot’s voice agent dials
+              the businesses, then reports back so you just decide.
+            </p>
+
+            <form onSubmit={startDraft} className="mt-8 flex max-w-md flex-col gap-2 sm:flex-row">
+              <input
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                aria-label="Describe the call you want handled"
+                placeholder="What should CallPilot handle?"
+                className="h-12 flex-1 rounded-lg border border-input bg-background px-4 text-sm outline-none transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
+              />
+              <Button type="submit" size="lg" className="h-12 shrink-0">
+                Place this call
+                <ArrowRight className="size-4" aria-hidden="true" />
+              </Button>
+            </form>
+            <p className="mt-4 text-xs text-muted-foreground">
+              Start typing — no signup yet. 2 calls free, then $19/mo ·{" "}
+              <Link to="/pricing" className="underline-offset-4 hover:underline">
+                see pricing
+              </Link>
+            </p>
+          </div>
+
+          {/* Right — live call demo (shows the product, not a stock photo) */}
+          <div className="rounded-2xl border border-foreground/15 bg-card p-5 shadow-md">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-2 text-xs font-semibold">
+                <span className="size-1.5 animate-pulse rounded-full bg-foreground motion-reduce:animate-none" />
+                Live — calling Joe’s Plumbing
+              </span>
+              <span className="rounded-full border border-border bg-secondary px-2 py-0.5 text-[11px] tabular-nums text-muted-foreground">
+                0:42
+              </span>
+            </div>
+
+            <div className="mt-4 space-y-2">
+              <div className="max-w-[85%] rounded-xl border border-dashed border-border bg-background px-3 py-2 text-xs text-muted-foreground">
+                <span className="font-semibold text-foreground">Agent:</span> Hi — calling to get a
+                quote for a water-heater replacement…
+              </div>
+              <div className="ml-auto max-w-[85%] rounded-xl border border-foreground/15 bg-foreground/[0.04] px-3 py-2 text-xs text-muted-foreground">
+                <span className="font-semibold text-foreground">Joe’s:</span> Sure — about $1,400
+                installed, we could come Thursday.
+              </div>
+            </div>
+
+            <div className="mt-4 border-t border-border pt-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Report preview
+              </p>
+              <div className="mt-2 grid grid-cols-3 gap-1.5">
+                {[
+                  { who: "Joe’s", price: "$1,400", best: false },
+                  { who: "AquaFix", price: "$1,250", best: true },
+                  { who: "HomePro", price: "$1,600", best: false },
+                ].map((r) => (
+                  <div
+                    key={r.who}
+                    className={cn(
+                      "rounded-lg border px-2 py-1.5 text-center",
+                      r.best ? "border-foreground bg-foreground/[0.04]" : "border-border bg-background",
+                    )}
+                  >
+                    <p className="text-[11px] font-medium" translate="no">
+                      {r.who}
+                    </p>
+                    <p className="text-[11px] tabular-nums text-muted-foreground">{r.price}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
