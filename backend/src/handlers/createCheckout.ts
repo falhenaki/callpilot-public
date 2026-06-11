@@ -39,7 +39,14 @@ export async function handler(
       ...(account.stripeCustomerId
         ? { customer: account.stripeCustomerId }
         : { customer_email: email || undefined }),
-      subscription_data: { metadata: { userId } },
+      subscription_data: {
+        metadata: { userId },
+        // Starter starts as a free trial (card collected, not charged). It
+        // converts to paid Starter when the trial ends.
+        ...(plan.tier === "starter" ? { trial_period_days: 7 } : {}),
+      },
+      // Always collect a payment method, even during the trial.
+      payment_method_collection: "always",
       metadata: { userId, tier: plan.tier },
       success_url: `${appUrl}/billing?status=success`,
       cancel_url: `${appUrl}/billing?status=cancelled`,

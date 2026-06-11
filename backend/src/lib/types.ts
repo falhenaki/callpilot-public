@@ -37,6 +37,8 @@ export interface Task {
   language?: string;
   /** Free-text knowledge/context the agent should have on the call. */
   context?: string;
+  /** User-set spend cap for this task, in seconds. Calls stop once it's used. */
+  budgetSecs?: number;
   /** Set if this task was spawned by a schedule. */
   scheduleId?: string;
   /** Previous-run call summaries (recurring memory), passed to the planner. */

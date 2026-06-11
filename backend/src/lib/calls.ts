@@ -35,9 +35,11 @@ export async function launchTaskCalls(task: Task): Promise<void> {
     return;
   }
 
-  // Split the remaining budget across the pending calls so concurrent calls
-  // can't collectively overspend.
-  const perCall = comped ? undefined : Math.min(MAX_CALL_SECONDS, Math.floor(remaining / pending.length));
+  // Split the spendable budget across the pending calls so concurrent calls
+  // can't collectively overspend. The spendable amount is the account's
+  // remaining balance, further capped by the user's per-task budget if set.
+  const spendable = task.budgetSecs != null ? Math.min(remaining, task.budgetSecs) : remaining;
+  const perCall = comped ? undefined : Math.min(MAX_CALL_SECONDS, Math.floor(spendable / pending.length));
   const startedAt = new Date().toISOString();
 
   let launched = 0;

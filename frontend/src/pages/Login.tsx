@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import { Button } from "@/components/ui/button";
 
 export default function Login() {
   const { signIn } = useAuth();
@@ -24,9 +25,14 @@ export default function Login() {
   };
 
   return (
-    <div className="mx-auto max-w-sm">
-      <h1 className="text-2xl font-bold">Welcome back</h1>
-      <form onSubmit={submit} className="mt-6 space-y-4 rounded-xl border border-stone-200 bg-white p-6">
+    <div className="mx-auto max-w-sm py-8">
+      <h1 className="text-2xl font-semibold tracking-tight">Welcome back</h1>
+      <p className="mt-1 text-sm text-muted-foreground">Pick up right where you left off.</p>
+
+      <form
+        onSubmit={submit}
+        className="mt-6 space-y-4 rounded-xl border border-border bg-card p-6 shadow-xs"
+      >
         <Field label="Email" type="email" value={email} onChange={setEmail} autoComplete="email" />
         <Field
           label="Password"
@@ -35,19 +41,20 @@ export default function Login() {
           onChange={setPassword}
           autoComplete="current-password"
         />
-        {error && <p className="text-sm text-red-600">{error}</p>}
-        <button
-          type="submit"
-          disabled={busy}
-          className="w-full rounded-lg bg-emerald-600 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-        >
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        <Button type="submit" disabled={busy} className="w-full">
           {busy ? "Signing in…" : "Sign in"}
-        </button>
+        </Button>
       </form>
-      <p className="mt-4 text-center text-sm text-stone-500">
+
+      <p className="mt-4 text-center text-sm text-muted-foreground">
         New here?{" "}
-        <Link to="/signup" className="text-emerald-700 hover:underline">
-          Create an account
+        <Link to="/signup" className="font-medium text-foreground underline-offset-4 hover:underline">
+          Create an account — 2 calls free
         </Link>
       </p>
     </div>
@@ -60,12 +67,16 @@ export function Field({
   value,
   onChange,
   autoComplete,
+  hint,
+  autoFocus,
 }: {
   label: string;
   type: string;
   value: string;
   onChange: (v: string) => void;
   autoComplete?: string;
+  hint?: string;
+  autoFocus?: boolean;
 }) {
   return (
     <label className="block">
@@ -74,10 +85,13 @@ export function Field({
         type={type}
         value={value}
         autoComplete={autoComplete}
+        autoFocus={autoFocus}
         onChange={(e) => onChange(e.target.value)}
         required
-        className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+        spellCheck={type === "email" || type === "password" ? false : undefined}
+        className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
       />
+      {hint && <span className="mt-1 block text-xs text-muted-foreground">{hint}</span>}
     </label>
   );
 }

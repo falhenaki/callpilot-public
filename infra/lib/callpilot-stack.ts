@@ -295,7 +295,6 @@ export class CallPilotStack extends cdk.Stack {
       { path: "/tasks/{taskId}", method: apigwv2.HttpMethod.GET, id: "GetTaskInt", fn: getTaskFn },
       { path: "/tasks/{taskId}/calls/{callId}/audio", method: apigwv2.HttpMethod.GET, id: "CallAudioInt", fn: getCallAudioFn },
       { path: "/tasks/{taskId}/calls/{callId}/cancel", method: apigwv2.HttpMethod.POST, id: "CancelCallInt", fn: cancelCallFn },
-      { path: "/intake", method: apigwv2.HttpMethod.POST, id: "IntakeInt", fn: intakeFn },
       { path: "/schedules", method: apigwv2.HttpMethod.POST, id: "CreateSchedInt", fn: createScheduleFn },
       { path: "/schedules", method: apigwv2.HttpMethod.GET, id: "ListSchedInt", fn: listSchedulesFn },
       { path: "/schedules/{scheduleId}", method: apigwv2.HttpMethod.DELETE, id: "DeleteSchedInt", fn: deleteScheduleFn },
@@ -310,6 +309,24 @@ export class CallPilotStack extends cdk.Stack {
         integration: new HttpLambdaIntegration(r.id, r.fn),
         authorizer,
       });
+    }
+
+    // Public intake — anonymous visitors describe their call before signing up;
+    // registration happens implicitly when they go to place the call. Throttled
+    // (below) since it drives a paid LLM endpoint.
+    api.addRoutes({
+      path: "/intake",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: new HttpLambdaIntegration("IntakeInt", intakeFn),
+    });
+
+    // Throttle the whole API (protects the public /intake endpoint from abuse).
+    const defaultStage = api.defaultStage?.node.defaultChild as apigwv2.CfnStage | undefined;
+    if (defaultStage) {
+      defaultStage.defaultRouteSettings = {
+        throttlingRateLimit: 10,
+        throttlingBurstLimit: 20,
+      };
     }
 
     // Public webhook routes (verified by signature, not JWT).

@@ -10,3 +10,6 @@ cdk.out/
 # Local call recordings (personal data) and installed third-party skills
 recordings/
 .agents/
+
+# Playwright MCP artifacts (screenshots, snapshots, logs)
+.playwright-mcp/

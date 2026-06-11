@@ -1,25 +1,19 @@
-import type {
-  APIGatewayProxyEventV2WithJWTAuthorizer,
-  APIGatewayProxyResultV2,
-} from "aws-lambda";
-import { getIdentity, UnauthorizedError } from "../lib/auth";
+import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import { type IntakeTurn, runIntake } from "../lib/claude";
-import { badRequest, json, serverError, unauthorized } from "../lib/http";
+import { badRequest, json, serverError } from "../lib/http";
 
 interface IntakeRequest {
   history?: IntakeTurn[];
 }
 
 /**
- * POST /intake — drive the conversational task-builder. Send the running
- * history; get back the assistant's next question (with clickable options)
- * or a finalized task ready to hand to POST /tasks.
+ * POST /intake — drive the conversational task-builder. Public (no auth) so a
+ * visitor can describe the call they want before signing up; registration
+ * happens implicitly when they go to place the call. The history cap and the
+ * API-level throttle bound abuse of this paid LLM endpoint.
  */
-export async function handler(
-  event: APIGatewayProxyEventV2WithJWTAuthorizer,
-): Promise<APIGatewayProxyResultV2> {
+export async function handler(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> {
   try {
-    getIdentity(event); // require auth
     let body: IntakeRequest = {};
     if (event.body) {
       try {
@@ -41,7 +35,6 @@ export async function handler(
     const result = await runIntake(history);
     return json(200, result);
   } catch (err) {
-    if (err instanceof UnauthorizedError) return unauthorized();
     return serverError(err);
   }
 }

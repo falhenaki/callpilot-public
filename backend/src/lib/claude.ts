@@ -3,9 +3,11 @@ import type { Business, Call, CallPlan, Task } from "./types";
 
 const client = new Anthropic(); // reads ANTHROPIC_API_KEY from the environment
 const MODEL = "claude-opus-4-8";
-// Intake runs synchronously behind API Gateway's hard 30s cap, so it uses a
-// fast model. Planning/report run async (multi-minute Lambda budgets) on Opus.
-const INTAKE_MODEL = "claude-sonnet-4-6";
+// Intake is a short, synchronous back-and-forth behind API Gateway's 30s cap,
+// so it runs on the fastest/cheapest model (Haiku 4.5 — ~3x cheaper than Sonnet
+// and lower latency; supports the structured-output format below). Planning and
+// report run async on Opus where quality matters more than speed.
+const INTAKE_MODEL = "claude-haiku-4-5";
 
 /**
  * Pull the JSON object out of a structured-output response. With

@@ -4,7 +4,7 @@ import type {
 } from "aws-lambda";
 import { getIdentity, UnauthorizedError } from "../lib/auth";
 import { badRequest, json, parseBody, paymentRequired, serverError, unauthorized } from "../lib/http";
-import { createAndPlanTask, QuotaError } from "../lib/taskCreation";
+import { createAndPlanTask, FeatureError, QuotaError } from "../lib/taskCreation";
 import type { Business } from "../lib/types";
 
 interface CreateTaskRequest {
@@ -13,6 +13,7 @@ interface CreateTaskRequest {
   voiceId?: string;
   language?: string;
   context?: string;
+  budgetMinutes?: number;
 }
 
 const PHONE_RE = /^\+[1-9]\d{6,14}$/; // E.164
@@ -49,6 +50,10 @@ export async function handler(
         voiceId: body.voiceId,
         language: body.language,
         context: body.context?.trim() || undefined,
+        budgetSecs:
+          typeof body.budgetMinutes === "number" && body.budgetMinutes > 0
+            ? Math.round(body.budgetMinutes * 60)
+            : undefined,
       });
       return json(201, task);
     } catch (e) {
@@ -56,6 +61,9 @@ export async function handler(
         return paymentRequired(
           "You need call minutes to make calls. Choose a plan on the Billing page.",
         );
+      }
+      if (e instanceof FeatureError) {
+        return paymentRequired(e.message);
       }
       throw e;
     }

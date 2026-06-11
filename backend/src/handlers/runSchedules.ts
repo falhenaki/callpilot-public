@@ -1,4 +1,4 @@
-import { getAccount } from "../lib/accounts";
+import { canSchedule, getAccount } from "../lib/accounts";
 import { nextCronRun } from "../lib/cron";
 import { getCallsForTask, listDueSchedules, putSchedule } from "../lib/ddb";
 import { createAndPlanTask, QuotaError } from "../lib/taskCreation";
@@ -41,24 +41,30 @@ async function fireSchedule(s: Schedule): Promise<void> {
   }
 
   let spawnedTaskId = s.lastTaskId;
-  try {
-    const task = await createAndPlanTask({
-      userId: s.userId,
-      email,
-      description: s.description,
-      businesses: s.businesses,
-      voiceId: s.voiceId,
-      language: s.language,
-      context: s.context,
-      scheduleId: s.scheduleId,
-      previousCallsContext,
-    });
-    spawnedTaskId = task.taskId;
-  } catch (err) {
-    if (err instanceof QuotaError) {
-      console.warn(`runSchedules: schedule ${s.scheduleId} skipped — out of minutes`);
-    } else {
-      throw err;
+  // Scheduling is Pro-and-above — don't fire schedules for accounts that have
+  // dropped below Pro; just advance them so they don't pile up.
+  if (!account || !canSchedule(account)) {
+    console.warn(`runSchedules: schedule ${s.scheduleId} skipped — not on Pro or above`);
+  } else {
+    try {
+      const task = await createAndPlanTask({
+        userId: s.userId,
+        email,
+        description: s.description,
+        businesses: s.businesses,
+        voiceId: s.voiceId,
+        language: s.language,
+        context: s.context,
+        scheduleId: s.scheduleId,
+        previousCallsContext,
+      });
+      spawnedTaskId = task.taskId;
+    } catch (err) {
+      if (err instanceof QuotaError) {
+        console.warn(`runSchedules: schedule ${s.scheduleId} skipped — out of minutes`);
+      } else {
+        throw err;
+      }
     }
   }
 

@@ -1,5 +1,5 @@
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
-import { getAccount, incrementSecondsUsed } from "./accounts";
+import { billableSeconds, getAccount, incrementSecondsUsed } from "./accounts";
 import { getCallsForTask, markCallCharged, updateCall, updateTaskIfStatus } from "./ddb";
 import { getConversation } from "./elevenlabs";
 import { TERMINAL_CALL_STATUSES, type Call, type Task, type TranscriptTurn } from "./types";
@@ -64,7 +64,7 @@ export async function reconcileTask(task: Task, calls: Call[]): Promise<Reconcil
                 ...(conv.transcript.length === 0 ? { error: "Call did not complete." } : {}),
               });
               if (!comped && conv.durationSecs && (await markCallCharged(task.taskId, call.callId))) {
-                await incrementSecondsUsed(task.userId, conv.durationSecs);
+                await incrementSecondsUsed(task.userId, billableSeconds(conv.durationSecs));
               }
               changed = true;
               return;

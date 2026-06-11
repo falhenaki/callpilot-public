@@ -73,10 +73,11 @@ export const api = {
     voiceId?: string,
     language?: string,
     context?: string,
+    budgetMinutes?: number,
   ) =>
     request<Task>("/tasks", {
       method: "POST",
-      body: JSON.stringify({ description, businesses, voiceId, language, context }),
+      body: JSON.stringify({ description, businesses, voiceId, language, context, budgetMinutes }),
     }),
   getTask: (taskId: string) => request<TaskBundle>(`/tasks/${taskId}`),
   cancelCall: (taskId: string, callId: string) =>

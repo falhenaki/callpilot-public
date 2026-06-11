@@ -1,6 +1,9 @@
+import { PhoneCall } from "lucide-react";
 import { Link, Navigate, Route, Routes } from "react-router-dom";
 import { useAccount } from "./account/AccountContext";
 import { useAuth } from "./auth/AuthContext";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import Billing from "./pages/Billing";
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
@@ -18,9 +21,9 @@ export default function App() {
   return (
     <div className="min-h-screen">
       <Header />
-      <main className="mx-auto max-w-4xl px-4 py-8">
+      <main className="mx-auto max-w-5xl px-4 py-8">
         {status === "loading" ? (
-          <p className="text-stone-500">Loading…</p>
+          <p className="text-muted-foreground">Loading…</p>
         ) : status === "signedIn" ? (
           <Routes>
             <Route path="/" element={<TaskList />} />
@@ -35,6 +38,9 @@ export default function App() {
         ) : (
           <Routes>
             <Route path="/" element={<Landing />} />
+            {/* Anonymous visitors can build a call end-to-end; registration is
+                requested implicitly at the "place the call" step. */}
+            <Route path="/new" element={<NewTask />} />
             <Route path="/pricing" element={<Pricing />} />
             <Route path="/login" element={<Login />} />
             <Route path="/signup" element={<Signup />} />
@@ -51,59 +57,54 @@ function Header() {
   const { account } = useAccount();
   const signedIn = status === "signedIn";
 
+  const navLink = "text-sm text-muted-foreground transition-colors hover:text-foreground";
+
   return (
-    <header className="border-b border-stone-200 bg-white">
-      <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-4">
-        <Link to="/" className="flex items-center gap-2 text-lg font-semibold tracking-tight">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600 text-white">
-            ☎
+    <header className="sticky top-0 z-40 border-b border-border bg-background/80 backdrop-blur-md">
+      <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3.5">
+        <Link
+          to="/"
+          className="flex items-center gap-2 text-lg font-semibold tracking-tight"
+        >
+          <span className="flex size-7 items-center justify-center rounded-md bg-foreground text-background">
+            <PhoneCall className="size-4" aria-hidden="true" />
           </span>
           CallPilot
         </Link>
 
         {signedIn ? (
-          <nav className="flex items-center gap-4 text-sm">
-            <Link to="/" className="text-stone-600 hover:text-stone-900">
+          <nav className="flex items-center gap-5">
+            <Link to="/" className={navLink}>
               Tasks
             </Link>
-            <Link to="/schedules" className="text-stone-600 hover:text-stone-900">
+            <Link to="/schedules" className={navLink}>
               Schedules
             </Link>
             {account && <QuotaChip />}
-            <Link to="/profile" className="text-stone-600 hover:text-stone-900">
+            <Link to="/profile" className={navLink}>
               Profile
             </Link>
-            <Link to="/billing" className="text-stone-600 hover:text-stone-900">
+            <Link to="/billing" className={navLink}>
               Billing
             </Link>
-            <Link
-              to="/new"
-              className="rounded-lg bg-emerald-600 px-4 py-2 font-medium text-white hover:bg-emerald-700"
-            >
-              New task
-            </Link>
-            <button
-              onClick={signOut}
-              className="text-stone-400 hover:text-stone-700"
-              title={email ?? undefined}
-            >
+            <Button asChild size="sm">
+              <Link to="/new">New task</Link>
+            </Button>
+            <button onClick={signOut} className={navLink} title={email ?? undefined}>
               Sign out
             </button>
           </nav>
         ) : (
-          <nav className="flex items-center gap-4 text-sm">
-            <Link to="/pricing" className="text-stone-600 hover:text-stone-900">
+          <nav className="flex items-center gap-5">
+            <Link to="/pricing" className={navLink}>
               Pricing
             </Link>
-            <Link to="/login" className="text-stone-600 hover:text-stone-900">
+            <Link to="/login" className={navLink}>
               Log in
             </Link>
-            <Link
-              to="/signup"
-              className="rounded-lg bg-emerald-600 px-4 py-2 font-medium text-white hover:bg-emerald-700"
-            >
-              Sign up
-            </Link>
+            <Button asChild size="sm">
+              <Link to="/signup">Sign up</Link>
+            </Button>
           </nav>
         )}
       </div>
@@ -116,15 +117,23 @@ function QuotaChip() {
   if (!account) return null;
   if (account.comped) {
     return (
-      <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
+      <span className="rounded-full border border-border bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground">
         Unlimited
       </span>
     );
   }
   const mins = account.minutesRemaining ?? 0;
-  const tone = mins === 0 ? "bg-red-100 text-red-700" : "bg-stone-100 text-stone-700";
+  const out = mins === 0;
   return (
-    <Link to="/billing" className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${tone}`}>
+    <Link
+      to="/billing"
+      className={cn(
+        "rounded-full border px-2.5 py-0.5 text-xs font-medium tabular-nums transition-colors",
+        out
+          ? "border-destructive/30 bg-destructive/10 text-destructive"
+          : "border-border bg-secondary text-secondary-foreground hover:bg-secondary/70",
+      )}
+    >
       {mins} min{mins === 1 ? "" : "s"} left
     </Link>
   );

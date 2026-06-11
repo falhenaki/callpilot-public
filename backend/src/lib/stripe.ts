@@ -1,5 +1,5 @@
 import Stripe from "stripe";
-import type { Tier } from "./accounts";
+import { TIER_SECONDS, type Tier } from "./accounts";
 
 let cached: Stripe | null = null;
 
@@ -18,14 +18,15 @@ export interface PlanDef {
   seconds: number;
 }
 
-const TOKEN = 300;
-
-/** The three self-serve subscription plans, keyed by Stripe price ID (from env). */
+/**
+ * The three self-serve subscription plans, keyed by Stripe price ID (from env).
+ * Granted minutes come from TIER_SECONDS so the bundle size is defined once.
+ */
 export function plans(): PlanDef[] {
   return [
-    { tier: "starter", priceId: process.env.STRIPE_PRICE_STARTER ?? "", seconds: 10 * TOKEN }, // 50 min
-    { tier: "pro", priceId: process.env.STRIPE_PRICE_PRO ?? "", seconds: 100 * TOKEN }, // 500 min
-    { tier: "scale", priceId: process.env.STRIPE_PRICE_SCALE ?? "", seconds: 1000 * TOKEN }, // 5000 min
+    { tier: "starter", priceId: process.env.STRIPE_PRICE_STARTER ?? "", seconds: TIER_SECONDS.starter }, // 60 min
+    { tier: "pro", priceId: process.env.STRIPE_PRICE_PRO ?? "", seconds: TIER_SECONDS.pro }, // 180 min
+    { tier: "scale", priceId: process.env.STRIPE_PRICE_SCALE ?? "", seconds: TIER_SECONDS.scale }, // 800 min
   ];
 }
 

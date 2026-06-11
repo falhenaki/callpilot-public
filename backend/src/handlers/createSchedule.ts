@@ -3,10 +3,11 @@ import type {
   APIGatewayProxyEventV2WithJWTAuthorizer,
   APIGatewayProxyResultV2,
 } from "aws-lambda";
+import { canSchedule, getOrCreateAccount } from "../lib/accounts";
 import { getIdentity, UnauthorizedError } from "../lib/auth";
 import { isValidCron, nextCronRun } from "../lib/cron";
 import { putSchedule } from "../lib/ddb";
-import { badRequest, json, parseBody, serverError, unauthorized } from "../lib/http";
+import { badRequest, json, parseBody, paymentRequired, serverError, unauthorized } from "../lib/http";
 import { normalizeBusinesses, validateTaskInput } from "./createTask";
 import type { Business, Recurrence, Schedule } from "../lib/types";
 
@@ -28,13 +29,22 @@ export async function handler(
   event: APIGatewayProxyEventV2WithJWTAuthorizer,
 ): Promise<APIGatewayProxyResultV2> {
   try {
-    const { userId } = getIdentity(event);
+    const { userId, email } = getIdentity(event);
 
     let body: ScheduleRequest;
     try {
       body = parseBody<ScheduleRequest>(event.body, event.isBase64Encoded);
     } catch {
       return badRequest("Invalid JSON body");
+    }
+
+    // Scheduling & recurring calls are a Pro-and-above feature. Free trial and
+    // Starter can place calls on demand but not schedule them.
+    const account = await getOrCreateAccount(userId, email);
+    if (!canSchedule(account)) {
+      return paymentRequired(
+        "Scheduling and recurring calls are available on Pro and above. Upgrade to automate your calls.",
+      );
     }
 
     const taskError = validateTaskInput(body);

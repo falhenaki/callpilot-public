@@ -1,92 +1,214 @@
-import { Link } from "react-router-dom";
+import { useState } from "react";
+import { ArrowRight, FileText, MessageSquareText, PhoneCall } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
 import PricingGrid from "../components/PricingGrid";
+import { saveDraft } from "../draft";
+import { AnimatedShinyText } from "@/components/ui/animated-shiny-text";
+import { Button } from "@/components/ui/button";
+import { DotPattern } from "@/components/ui/dot-pattern";
+import { Marquee } from "@/components/ui/marquee";
+import { cn } from "@/lib/utils";
 
 const STEPS = [
   {
-    icon: "💬",
-    title: "Describe the task",
-    body: "Tell CallPilot what you need in plain language. It asks a few quick questions to nail down the details.",
+    icon: MessageSquareText,
+    title: "Describe the Task",
+    body: "Tell CallPilot what you need in plain language. It asks a couple of quick questions to nail down the details.",
   },
   {
-    icon: "📞",
-    title: "The AI makes the calls",
-    body: "An AI voice agent calls each business, asks your questions, gathers prices and availability, even haggles.",
+    icon: PhoneCall,
+    title: "The Agent Makes the Calls",
+    body: "An AI voice agent dials each business, asks your questions, gathers prices and availability — and even haggles.",
   },
   {
-    icon: "📊",
-    title: "You get a report",
-    body: "Get back a side-by-side comparison and a recommendation — so you just decide, no phone tag.",
+    icon: FileText,
+    title: "You Get a Report",
+    body: "A side-by-side comparison and a clear recommendation land in your inbox. You just decide. No phone tag.",
   },
 ];
 
+const USE_CASES = [
+  "Negotiating a car quote",
+  "Booking a dentist appointment",
+  "Confirming a hangout with a friend",
+  "Chasing down a refund",
+  "Checking restaurant availability",
+  "Getting three insurance quotes",
+  "Rescheduling a delivery",
+  "Asking if it’s in stock",
+  "Finding the cheapest tow truck",
+];
+
 export default function Landing() {
+  const navigate = useNavigate();
+  const [draft, setDraft] = useState("");
+
+  // Commitment-first: capture the task and drop them straight into the call
+  // workflow — anonymous. They’re asked to register only when they place the call.
+  const startDraft = (e: React.FormEvent) => {
+    e.preventDefault();
+    saveDraft(draft);
+    navigate("/new");
+  };
+
   return (
-    <div className="space-y-20">
-      <section className="pt-8 text-center">
-        <span className="inline-block rounded-full bg-emerald-100 px-3 py-1 text-xs font-medium text-emerald-800">
-          Your calls, handled.
-        </span>
-        <h1 className="mx-auto mt-5 max-w-2xl text-4xl font-bold tracking-tight sm:text-5xl">
-          Let an AI make the phone calls you keep putting off.
-        </h1>
-        <p className="mx-auto mt-5 max-w-xl text-lg text-stone-600">
-          Hand off a task — shopping for a quote, booking an appointment, negotiating a price — and
-          CallPilot's AI voice agent calls the businesses for you, then reports back so you can decide.
-        </p>
-        <div className="mt-8 flex justify-center gap-3">
-          <Link
-            to="/signup"
-            className="rounded-lg bg-emerald-600 px-6 py-3 text-sm font-semibold text-white hover:bg-emerald-700"
-          >
-            Get started free
-          </Link>
+    <div className="space-y-28 pb-12">
+      {/* Hero */}
+      <section className="relative -mx-4 overflow-hidden px-4 pt-10 pb-4 sm:pt-16">
+        <DotPattern
+          width={22}
+          height={22}
+          cr={1}
+          className={cn(
+            "[mask-image:radial-gradient(420px_circle_at_center,white,transparent)]",
+            "text-foreground/[0.12]",
+          )}
+        />
+        <div className="relative mx-auto max-w-2xl text-center">
           <Link
             to="/pricing"
-            className="rounded-lg border border-stone-300 px-6 py-3 text-sm font-semibold text-stone-700 hover:border-stone-400"
+            className="group inline-flex items-center gap-2 rounded-full border border-border bg-secondary/60 px-3 py-1 text-xs transition-colors hover:bg-secondary"
           >
-            See pricing
+            <span className="size-1.5 rounded-full bg-foreground" aria-hidden="true" />
+            <AnimatedShinyText className="text-xs">
+              Start free — your first 2 calls are on us
+            </AnimatedShinyText>
+            <ArrowRight
+              className="size-3 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+              aria-hidden="true"
+            />
           </Link>
+
+          <h1 className="mt-6 text-balance text-4xl font-semibold leading-[1.05] tracking-tight sm:text-6xl">
+            Let an AI make the phone calls you keep putting off.
+          </h1>
+          <p className="mx-auto mt-5 max-w-xl text-pretty text-lg text-muted-foreground">
+            Hand off the calls you keep dreading: a quote, a booking, a price you want talked down.
+            CallPilot’s voice agent dials the businesses, then reports back so you can just decide.
+          </p>
+
+          <form
+            onSubmit={startDraft}
+            className="mx-auto mt-8 flex max-w-xl flex-col gap-2 sm:flex-row"
+          >
+            <input
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              aria-label="Describe the call you want handled"
+              placeholder="What should CallPilot handle? e.g. “Get 3 quotes to fix my AC”"
+              className="h-12 flex-1 rounded-lg border border-input bg-background px-4 text-sm outline-none transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
+            />
+            <Button type="submit" size="lg" className="h-12 shrink-0">
+              Place this call
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </Button>
+          </form>
+          <p className="mt-4 text-xs text-muted-foreground">
+            Start typing — no signup yet. 2 calls free, then $19/mo ·{" "}
+            <Link to="/pricing" className="underline-offset-4 hover:underline">
+              see pricing
+            </Link>
+          </p>
         </div>
-        <p className="mt-3 text-xs text-stone-400">No download. Cancel anytime.</p>
       </section>
 
-      <section>
-        <h2 className="text-center text-sm font-semibold uppercase tracking-wide text-stone-500">
-          How it works
-        </h2>
-        <div className="mt-6 grid gap-5 sm:grid-cols-3">
-          {STEPS.map((s, i) => (
-            <div key={s.title} className="rounded-2xl border border-stone-200 bg-white p-6">
-              <div className="text-3xl">{s.icon}</div>
-              <p className="mt-3 text-xs font-semibold text-emerald-700">STEP {i + 1}</p>
-              <h3 className="mt-1 font-semibold">{s.title}</h3>
-              <p className="mt-2 text-sm text-stone-600">{s.body}</p>
-            </div>
+      {/* Use cases marquee */}
+      <section className="-mx-4">
+        <p className="mb-5 text-center text-xs font-medium uppercase tracking-widest text-muted-foreground">
+          The kind of calls people hand off
+        </p>
+        <div className="relative">
+          <Marquee pauseOnHover className="[--duration:38s]">
+            {USE_CASES.map((useCase) => (
+              <div
+                key={useCase}
+                className="flex items-center gap-2.5 rounded-full border border-border bg-card px-4 py-2 text-sm text-foreground/80 shadow-xs"
+              >
+                <PhoneCall className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                {useCase}
+              </div>
+            ))}
+          </Marquee>
+          <div className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-background to-transparent" />
+          <div className="pointer-events-none absolute inset-y-0 right-0 w-24 bg-gradient-to-l from-background to-transparent" />
+        </div>
+      </section>
+
+      {/* How it works */}
+      <section className="mx-auto max-w-5xl">
+        <div className="mx-auto max-w-xl text-center">
+          <h2 className="text-balance text-3xl font-semibold tracking-tight">
+            From a sentence to an answer
+          </h2>
+          <p className="mt-3 text-muted-foreground">
+            Three steps, and the phone never touches your hand.
+          </p>
+        </div>
+        <ol className="mt-12 grid gap-5 sm:grid-cols-3">
+          {STEPS.map((step, i) => (
+            <li
+              key={step.title}
+              className="relative rounded-xl border border-border bg-card p-6 shadow-xs"
+            >
+              <div className="flex items-center justify-between">
+                <span className="flex size-10 items-center justify-center rounded-lg border border-border bg-secondary">
+                  <step.icon className="size-5 text-foreground" aria-hidden="true" />
+                </span>
+                <span className="font-mono text-sm text-muted-foreground tabular-nums">
+                  0{i + 1}
+                </span>
+              </div>
+              <h3 className="mt-5 font-semibold tracking-tight">{step.title}</h3>
+              <p className="mt-2 text-sm text-muted-foreground">{step.body}</p>
+            </li>
           ))}
-        </div>
+        </ol>
       </section>
 
-      <section>
-        <div className="text-center">
-          <h2 className="text-2xl font-bold tracking-tight">Simple, call-based pricing</h2>
-          <p className="mt-2 text-sm text-stone-600">Subscribe for a monthly bundle of call minutes — the AI dials, you just decide.</p>
+      {/* Pricing */}
+      <section className="mx-auto max-w-5xl">
+        <div className="mx-auto max-w-xl text-center">
+          <h2 className="text-balance text-3xl font-semibold tracking-tight">
+            Pay for minutes, not headaches
+          </h2>
+          <p className="mt-3 text-muted-foreground">
+            Subscribe to a monthly bundle of call minutes. The agent dials; you just decide.
+          </p>
         </div>
-        <div className="mt-8">
+        <div className="mt-12">
           <PricingGrid showActions={false} />
         </div>
       </section>
 
-      <section className="rounded-2xl bg-emerald-600 px-8 py-12 text-center text-white">
-        <h2 className="text-2xl font-bold">Stop dreading the phone.</h2>
-        <p className="mx-auto mt-2 max-w-md text-emerald-50">
-          Let CallPilot handle the calls while you get on with your day.
-        </p>
-        <Link
-          to="/signup"
-          className="mt-6 inline-block rounded-lg bg-white px-6 py-3 text-sm font-semibold text-emerald-700 hover:bg-emerald-50"
-        >
-          Create your account
-        </Link>
+      {/* Final CTA */}
+      <section className="relative mx-auto max-w-5xl overflow-hidden rounded-2xl border border-foreground bg-foreground px-8 py-16 text-center text-background">
+        <DotPattern
+          width={22}
+          height={22}
+          className={cn(
+            "[mask-image:radial-gradient(360px_circle_at_center,white,transparent)]",
+            "text-background/[0.14]",
+          )}
+        />
+        <div className="relative">
+          <h2 className="text-balance text-3xl font-semibold tracking-tight sm:text-4xl">
+            Stop dreading the phone.
+          </h2>
+          <p className="mx-auto mt-3 max-w-md text-pretty text-background/70">
+            Let CallPilot handle the calls while you get on with your day.
+          </p>
+          <Button
+            asChild
+            size="lg"
+            variant="secondary"
+            className="mt-8 bg-background text-foreground hover:bg-background/90"
+          >
+            <Link to="/signup">
+              Create your account
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </Link>
+          </Button>
+        </div>
       </section>
     </div>
   );

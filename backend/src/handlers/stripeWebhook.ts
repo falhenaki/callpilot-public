@@ -1,6 +1,12 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import type Stripe from "stripe";
-import { findAccountByStripeCustomer, setSubscription, type Tier } from "../lib/accounts";
+import {
+  findAccountByStripeCustomer,
+  setSubscription,
+  STARTER_TRIAL_SECONDS,
+  TIER_SECONDS,
+  type Tier,
+} from "../lib/accounts";
 import { json } from "../lib/http";
 import { planForPriceId, stripe } from "../lib/stripe";
 
@@ -47,14 +53,18 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
         // Resolve the purchased plan from the subscription's price.
         const subId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
         let tier: Tier = "starter";
-        let seconds = 10 * 300;
+        let seconds = TIER_SECONDS.starter;
         let periodEnd: string | null = null;
         if (subId) {
           const sub = await stripe().subscriptions.retrieve(subId);
           const plan = planForPriceId(sub.items.data[0]?.price.id);
           if (plan) {
             tier = plan.tier;
-            seconds = plan.seconds;
+            // Starter-Free while trialing (small quota); full bundle otherwise.
+            seconds =
+              sub.status === "trialing" && plan.tier === "starter"
+                ? STARTER_TRIAL_SECONDS
+                : plan.seconds;
           }
           periodEnd = periodEndIso(sub) ?? null;
         }
@@ -72,8 +82,11 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
       }
 
       case "invoice.paid": {
-        // New billing period — reset the call counter.
+        // A real payment — trial converting to paid, or a renewal. Grant the
+        // full bundle for the tier and reset usage. Skip the $0 invoice Stripe
+        // issues at trial start (no charge yet → keep the Starter-Free quota).
         const invoice = stripeEvent.data.object as Stripe.Invoice;
+        if ((invoice.amount_paid ?? 0) <= 0) break;
         const customerId = typeof invoice.customer === "string" ? invoice.customer : invoice.customer?.id;
         if (!customerId) break;
         const account = await findAccountByStripeCustomer(customerId);
@@ -81,7 +94,7 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
         const periodEnd = invoice.lines.data[0]?.period?.end;
         await setSubscription(account.userId, {
           tier: account.tier,
-          secondsQuota: account.secondsQuota,
+          secondsQuota: TIER_SECONDS[account.tier], // full bundle now they're paying
           resetUsage: true,
           currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000).toISOString() : undefined,
         });
@@ -94,9 +107,15 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
         const account = await findAccountByStripeCustomer(customerId);
         if (!account || account.comped) break;
         const plan = planForPriceId(sub.items.data[0]?.price.id);
+        const updTier = plan?.tier ?? account.tier;
+        const updSeconds = plan
+          ? sub.status === "trialing" && plan.tier === "starter"
+            ? STARTER_TRIAL_SECONDS
+            : plan.seconds
+          : account.secondsQuota;
         await setSubscription(account.userId, {
-          tier: plan?.tier ?? account.tier,
-          secondsQuota: plan?.seconds ?? account.secondsQuota,
+          tier: updTier,
+          secondsQuota: updSeconds,
           stripeSubscriptionId: sub.id,
           currentPeriodEnd: periodEndIso(sub) ?? null,
         });

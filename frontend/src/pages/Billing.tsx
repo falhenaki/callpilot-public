@@ -1,26 +1,69 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Check, Clock, ShieldCheck, Sparkles } from "lucide-react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAccount } from "../account/AccountContext";
 import { api } from "../api";
+import { takePendingTask } from "../draft";
 import PricingGrid from "../components/PricingGrid";
 import { TIER_LABELS } from "../plans";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 export default function Billing() {
   const { account, reload } = useAccount();
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const [busyTier, setBusyTier] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [promo, setPromo] = useState("");
   const [promoMsg, setPromoMsg] = useState<string | null>(null);
+  const [showPromo, setShowPromo] = useState(false);
+  const [resuming, setResuming] = useState(false);
 
-  // Returning from Stripe Checkout — refresh account state.
+  // Returning from Stripe Checkout. If the visitor had a call waiting (they hit
+  // the card gate mid-flow), wait for the webhook to grant the trial quota, then
+  // place the call and jump to it. Otherwise just refresh account state.
   useEffect(() => {
-    if (params.get("status") === "success") {
-      reload();
-      const t = setTimeout(() => setParams({}, { replace: true }), 100);
-      return () => clearTimeout(t);
-    }
-  }, [params, reload, setParams]);
+    if (params.get("status") !== "success") return;
+    let cancelled = false;
+    (async () => {
+      await reload();
+      const pending = takePendingTask();
+      if (!pending) {
+        setParams({}, { replace: true });
+        return;
+      }
+      setResuming(true);
+      for (let i = 0; i < 8 && !cancelled; i++) {
+        try {
+          const acct = await api.getMe();
+          if (acct.comped || (acct.secondsQuota ?? 0) > 0) break;
+        } catch {
+          /* keep waiting for the webhook */
+        }
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      if (cancelled) return;
+      try {
+        const task = await api.createTask(
+          pending.description,
+          pending.businesses,
+          pending.voiceId,
+          pending.language,
+          pending.context,
+          pending.budgetMinutes,
+        );
+        await reload();
+        navigate(`/tasks/${task.taskId}`);
+      } catch {
+        setResuming(false);
+        setParams({}, { replace: true });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [params, reload, setParams, navigate]);
 
   const subscribe = async (tier: string) => {
     setError(null);
@@ -57,73 +100,146 @@ export default function Billing() {
     }
   };
 
+  const onTrial = !!account && !account.comped && account.tier === "none";
+  const subscribed = !!account?.hasSubscription;
+  const usedMin = Math.floor((account?.secondsUsed ?? 0) / 60);
+  const quotaMin = Math.floor((account?.secondsQuota ?? 0) / 60);
+  const remainingMin = Math.max(0, quotaMin - usedMin);
+  const pct = quotaMin > 0 ? Math.min(100, Math.round((usedMin / quotaMin) * 100)) : 0;
+  const low = !account?.comped && remainingMin <= Math.max(1, Math.round(quotaMin * 0.25));
+
   return (
-    <div className="space-y-8">
-      <h1 className="text-2xl font-bold">Billing</h1>
+    <div className="mx-auto max-w-5xl space-y-10 py-2">
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Plan & billing</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Pick a plan to keep CallPilot handling your calls.
+        </p>
+      </div>
+
+      {resuming && (
+        <div className="rounded-lg border border-foreground/20 bg-secondary/60 p-3 text-sm font-medium">
+          Payment confirmed — placing your call…
+        </div>
+      )}
 
       {params.get("status") === "cancelled" && (
-        <div className="rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm text-stone-600">
+        <div className="rounded-lg border border-border bg-secondary/50 p-3 text-sm text-muted-foreground">
           Checkout cancelled — no changes were made.
         </div>
       )}
 
+      {/* Usage meter — loss aversion: show what's being consumed / what's left */}
       {account && (
-        <section className="rounded-xl border border-stone-200 bg-white p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <section className="rounded-xl border border-border bg-card p-5 shadow-xs">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <p className="text-sm text-stone-500">Current plan</p>
-              <p className="text-lg font-semibold">{TIER_LABELS[account.tier]}</p>
-              <p className="mt-1 text-sm text-stone-600">
-                {account.comped
-                  ? "Unlimited minutes"
-                  : `${Math.floor((account.secondsUsed ?? 0) / 60)} / ${Math.floor((account.secondsQuota ?? 0) / 60)} minutes used this period`}
-                {account.currentPeriodEnd &&
-                  ` · renews ${new Date(account.currentPeriodEnd).toLocaleDateString()}`}
+              <p className="text-xs uppercase tracking-wider text-muted-foreground">
+                {onTrial ? "Free trial" : "Current plan"}
+              </p>
+              <p className="text-lg font-semibold tracking-tight">
+                {onTrial ? "2 free calls" : TIER_LABELS[account.tier]}
               </p>
             </div>
-            {account.hasSubscription && (
-              <button
-                onClick={openPortal}
-                className="rounded-lg border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 hover:border-stone-400"
-              >
+            {subscribed && (
+              <Button variant="outline" size="sm" onClick={openPortal}>
                 Manage subscription
-              </button>
+              </Button>
             )}
           </div>
+
+          {account.comped ? (
+            <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
+              <Sparkles className="size-4" aria-hidden="true" /> Unlimited minutes.
+            </p>
+          ) : (
+            <div className="mt-4">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+                <div
+                  className={cn("h-full rounded-full transition-all", low ? "bg-destructive" : "bg-foreground")}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              <div className="mt-2 flex items-center justify-between text-sm">
+                <span className="flex items-center gap-1.5 tabular-nums text-muted-foreground">
+                  <Clock className="size-3.5" aria-hidden="true" />
+                  {usedMin} of {quotaMin} min used{onTrial ? " (free)" : " this period"}
+                </span>
+                <span className={cn("font-medium tabular-nums", low ? "text-destructive" : "text-foreground")}>
+                  {remainingMin} min left
+                </span>
+              </div>
+              {account.currentPeriodEnd && !onTrial && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Renews {new Date(account.currentPeriodEnd).toLocaleDateString()}.
+                </p>
+              )}
+              {(onTrial || low) && (
+                <p className="mt-3 text-sm font-medium">
+                  {remainingMin === 0
+                    ? "You’re out of minutes — pick a plan below to keep your calls going."
+                    : onTrial
+                      ? "Enjoying it? Pick a plan below before your free minutes run out."
+                      : "Running low — upgrade below to avoid pausing your calls."}
+                </p>
+              )}
+            </div>
+          )}
         </section>
       )}
 
-      {error && <p className="text-sm text-red-600">{error}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
 
       <section>
-        <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-stone-500">
-          {account?.hasSubscription ? "Change plan" : "Choose a plan"}
-        </h2>
-        <PricingGrid
-          showActions
-          currentTier={account?.tier}
-          busyTier={busyTier}
-          onSubscribe={subscribe}
-        />
+        <div className="mb-5 flex flex-col gap-1">
+          <h2 className="text-lg font-semibold tracking-tight">
+            {subscribed ? "Change your plan" : "Choose your plan"}
+          </h2>
+          {/* Risk reversal — lowers friction at the moment of commitment */}
+          <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <span className="flex items-center gap-1.5">
+              <ShieldCheck className="size-3.5" aria-hidden="true" /> Cancel anytime — no contract
+            </span>
+            <span className="flex items-center gap-1.5">
+              <Check className="size-3.5" aria-hidden="true" /> Switch or downgrade whenever
+            </span>
+            <span className="flex items-center gap-1.5">
+              <Check className="size-3.5" aria-hidden="true" /> Negotiation included on every plan
+            </span>
+          </p>
+        </div>
+        <PricingGrid showActions currentTier={account?.tier} busyTier={busyTier} onSubscribe={subscribe} />
       </section>
 
-      <section className="rounded-xl border border-stone-200 bg-white p-5">
-        <h2 className="text-sm font-semibold">Have a code?</h2>
-        <form onSubmit={redeem} className="mt-3 flex gap-2">
-          <input
-            value={promo}
-            onChange={(e) => setPromo(e.target.value)}
-            placeholder="Promo / access code"
-            className="flex-1 rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-          />
+      {/* Promo code — de-emphasized so it doesn't distract from the purchase */}
+      <section>
+        {showPromo ? (
+          <form onSubmit={redeem} className="flex max-w-sm gap-2">
+            <input
+              value={promo}
+              onChange={(e) => setPromo(e.target.value)}
+              aria-label="Promo or access code"
+              placeholder="Promo / access code"
+              autoComplete="off"
+              className="flex-1 rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
+            />
+            <Button type="submit" variant="secondary">
+              Apply
+            </Button>
+          </form>
+        ) : (
           <button
-            type="submit"
-            className="rounded-lg bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700"
+            onClick={() => setShowPromo(true)}
+            className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
           >
-            Apply
+            Have a promo or access code?
           </button>
-        </form>
-        {promoMsg && <p className="mt-2 text-sm text-stone-600">{promoMsg}</p>}
+        )}
+        {promoMsg && <p className="mt-2 text-sm text-muted-foreground">{promoMsg}</p>}
       </section>
     </div>
   );

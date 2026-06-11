@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
-import { getOrCreateAccount, secondsRemaining } from "./accounts";
+import { getOrCreateAccount, maxBusinessesPerTask, secondsRemaining } from "./accounts";
 import { putCall, putTask } from "./ddb";
 import { isValidLanguage, isValidVoiceId } from "./elevenlabs";
 import type { Business, Call, Task } from "./types";
@@ -9,6 +9,8 @@ const lambda = new LambdaClient({});
 const MIN_SECONDS = 60;
 
 export class QuotaError extends Error {}
+/** A requested feature requires a higher plan (mapped to HTTP 402). */
+export class FeatureError extends Error {}
 
 export interface CreateTaskInput {
   userId: string;
@@ -18,6 +20,8 @@ export interface CreateTaskInput {
   voiceId?: string;
   language?: string;
   context?: string;
+  /** User-set spend cap for this task, in seconds. */
+  budgetSecs?: number;
   scheduleId?: string;
   previousCallsContext?: string;
 }
@@ -31,6 +35,16 @@ export async function createAndPlanTask(input: CreateTaskInput): Promise<Task> {
   const account = await getOrCreateAccount(input.userId, input.email);
   if (!account.comped && secondsRemaining(account) < MIN_SECONDS) {
     throw new QuotaError("Out of call minutes");
+  }
+  // Calling multiple numbers with one prompt is gated by plan (Free/Starter 1,
+  // Pro up to 5, Scale up to 10).
+  const maxBiz = maxBusinessesPerTask(account);
+  if (input.businesses.length > maxBiz) {
+    throw new FeatureError(
+      maxBiz === 1
+        ? "Calling multiple numbers with one prompt is a Pro feature. Upgrade to call several places at once, or call a single number on your current plan."
+        : `Your plan can call up to ${maxBiz} numbers in one task — upgrade for more, or remove a few.`,
+    );
   }
 
   const voiceId = input.voiceId && isValidVoiceId(input.voiceId) ? input.voiceId : undefined;
@@ -46,6 +60,7 @@ export async function createAndPlanTask(input: CreateTaskInput): Promise<Task> {
     ...(voiceId ? { voiceId } : {}),
     language,
     ...(input.context ? { context: input.context } : {}),
+    ...(input.budgetSecs ? { budgetSecs: input.budgetSecs } : {}),
     ...(input.scheduleId ? { scheduleId: input.scheduleId } : {}),
     ...(input.previousCallsContext ? { previousCallsContext: input.previousCallsContext } : {}),
     createdAt: now,

@@ -39,11 +39,32 @@ export interface Account {
 /** 1 token = 5 minutes = 300 seconds. Plans grant whole tokens. */
 export const TOKEN_SECONDS = 300;
 
+/**
+ * Per-minute billing with a minimum billable length per call. Each call is
+ * charged max(MIN_BILLABLE_SECONDS, actual seconds), so a 40-second call counts
+ * as 2 minutes — recovering the fixed per-task cost on short calls.
+ */
+export const MIN_BILLABLE_SECONDS = 120;
+
+/** Seconds a call draws from the balance, applying the 2-minute minimum. */
+export function billableSeconds(actualSecs: number): number {
+  return Math.max(MIN_BILLABLE_SECONDS, Math.round(actualSecs));
+}
+
+/**
+ * Quota during the Starter free trial (Starter-Free) — roughly two calls. A
+ * card is required to start the trial (Stripe collects it but doesn't charge
+ * during the trial window); when the trial converts to paid (Starter-Paid),
+ * the webhook grants the full Starter bundle. New accounts start at 0 — no
+ * calls without a card on file.
+ */
+export const STARTER_TRIAL_SECONDS = 10 * 60;
+
 export const TIER_SECONDS: Record<Tier, number> = {
   none: 0,
-  starter: 10 * TOKEN_SECONDS, // 50 min
-  pro: 100 * TOKEN_SECONDS, //   500 min
-  scale: 1000 * TOKEN_SECONDS, // 5000 min
+  starter: 60 * 60, //  60 min
+  pro: 180 * 60, //    180 min
+  scale: 800 * 60, //  800 min
   comped: 1_000_000 * TOKEN_SECONDS,
 };
 
@@ -66,7 +87,7 @@ export async function getOrCreateAccount(userId: string, email: string): Promise
     userId,
     email,
     tier: "none",
-    secondsQuota: 0,
+    secondsQuota: 0, // no calls until a card is on file (Starter trial)
     secondsUsed: 0,
     comped: false,
     createdAt: now,
@@ -206,4 +227,27 @@ export async function incrementSecondsUsed(userId: string, by: number): Promise<
 export function secondsRemaining(account: Account): number {
   if (account.comped) return Number.POSITIVE_INFINITY;
   return Math.max(0, (account.secondsQuota ?? 0) - (account.secondsUsed ?? 0));
+}
+
+/** Pro-and-above (or comped). Gates premium features below. */
+export function isProOrAbove(account: Account): boolean {
+  return account.comped || account.tier === "pro" || account.tier === "scale";
+}
+
+/**
+ * How many numbers one task may call with a single prompt. Single-number on
+ * Free/Starter; multi-number is the Pro-and-above "shop around" capability.
+ */
+export function maxBusinessesPerTask(account: Account): number {
+  if (account.comped || account.tier === "scale") return 10;
+  if (account.tier === "pro") return 5;
+  return 1; // free trial + starter
+}
+
+/**
+ * Scheduling, recurring calls, and calling multiple numbers with one prompt are
+ * Pro-and-above features. Free trial and Starter place a single call on demand.
+ */
+export function canSchedule(account: Account): boolean {
+  return isProOrAbove(account);
 }
