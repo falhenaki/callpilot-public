@@ -72,9 +72,24 @@ export async function handler(
   }
 }
 
+/**
+ * Coerce a human-entered phone number into E.164. People (and the intake LLM)
+ * write "+1-202-555-0117", "(202) 555-0117", "202.555.0117", etc. — strip the
+ * formatting rather than reject it. Bare 10-digit numbers are assumed US/Canada.
+ */
+export function normalizePhone(raw: string): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return "";
+  const digits = trimmed.replace(/\D/g, "");
+  if (!digits) return "";
+  if (trimmed.startsWith("+")) return `+${digits}`;
+  if (digits.length === 10) return `+1${digits}`; // bare NANP number
+  return `+${digits}`;
+}
+
 export function normalizeBusinesses(input: Business[]): Business[] {
   return (input ?? [])
-    .map((b) => ({ name: b.name?.trim() ?? "", phoneNumber: b.phoneNumber?.trim() ?? "" }))
+    .map((b) => ({ name: b.name?.trim() ?? "", phoneNumber: normalizePhone(b.phoneNumber ?? "") }))
     .filter((b) => b.name || b.phoneNumber);
 }
 

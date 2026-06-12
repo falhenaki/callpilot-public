@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { ArrowRight, FileText, MessageSquareText, PhoneCall } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
+import { useAuth } from "../auth/AuthContext";
+import { api } from "../api";
 import PricingGrid from "../components/PricingGrid";
-import { saveDraft } from "../draft";
+import { saveDraft, savePlanIntent } from "../draft";
 import { AnimatedShinyText } from "@/components/ui/animated-shiny-text";
 import { Button } from "@/components/ui/button";
 import { DotPattern } from "@/components/ui/dot-pattern";
@@ -41,7 +43,25 @@ const USE_CASES = [
 
 export default function Landing() {
   const navigate = useNavigate();
+  const { status } = useAuth();
   const [draft, setDraft] = useState("");
+  const [busyTier, setBusyTier] = useState<string | null>(null);
+
+  // Pricing cards lead to payment: signed in → Stripe; anonymous → sign up then check out.
+  const selectPlan = async (tier: string) => {
+    if (status === "signedIn") {
+      setBusyTier(tier);
+      try {
+        const { url } = await api.checkout(tier);
+        window.location.href = url;
+      } catch {
+        setBusyTier(null);
+      }
+    } else {
+      savePlanIntent(tier);
+      navigate("/signup");
+    }
+  };
 
   // Commitment-first: capture the task and drop them straight into the call
   // workflow — anonymous. They’re asked to register only when they place the call.
@@ -71,7 +91,7 @@ export default function Landing() {
               to="/pricing"
               className="group inline-flex items-center gap-2 rounded-full border border-border bg-secondary/60 px-3 py-1 text-xs transition-colors hover:bg-secondary"
             >
-              <span className="size-1.5 rounded-full bg-foreground" aria-hidden="true" />
+              <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
               <AnimatedShinyText className="text-xs">
                 Start free — your first 2 calls are on us
               </AnimatedShinyText>
@@ -103,7 +123,7 @@ export default function Landing() {
               </Button>
             </form>
             <p className="mt-4 text-xs text-muted-foreground">
-              Start typing — no signup yet. 2 calls free, then $19/mo ·{" "}
+              Start typing — no signup yet. 2 calls free, then $19/mo after 7 days ·{" "}
               <Link to="/pricing" className="underline-offset-4 hover:underline">
                 see pricing
               </Link>
@@ -114,7 +134,7 @@ export default function Landing() {
           <div className="rounded-2xl border border-foreground/15 bg-card p-5 shadow-md">
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-2 text-xs font-semibold">
-                <span className="size-1.5 animate-pulse rounded-full bg-foreground motion-reduce:animate-none" />
+                <span className="size-1.5 animate-pulse rounded-full bg-primary motion-reduce:animate-none" />
                 Live — calling Joe’s Plumbing
               </span>
               <span className="rounded-full border border-border bg-secondary px-2 py-0.5 text-[11px] tabular-nums text-muted-foreground">
@@ -147,7 +167,7 @@ export default function Landing() {
                     key={r.who}
                     className={cn(
                       "rounded-lg border px-2 py-1.5 text-center",
-                      r.best ? "border-foreground bg-foreground/[0.04]" : "border-border bg-background",
+                      r.best ? "border-primary bg-primary/[0.06]" : "border-border bg-background",
                     )}
                   >
                     <p className="text-[11px] font-medium" translate="no">
@@ -226,7 +246,7 @@ export default function Landing() {
           </p>
         </div>
         <div className="mt-12">
-          <PricingGrid showActions={false} />
+          <PricingGrid showActions busyTier={busyTier} onSubscribe={selectPlan} />
         </div>
       </section>
 

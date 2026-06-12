@@ -43,7 +43,7 @@ export default function PricingGrid({ showActions = true, currentTier, busyTier,
                     Most popular
                   </span>
                 ) : plan.trial ? (
-                  <span className="rounded-full bg-foreground px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-background">
+                  <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary-foreground">
                     {plan.trial}
                   </span>
                 ) : null}
@@ -102,8 +102,8 @@ export default function PricingGrid({ showActions = true, currentTier, busyTier,
 
               {plan.freeLead && (
                 <p className="mt-2 text-[11px] leading-snug text-muted-foreground">
-                  Then {plan.price}
-                  {plan.period} for {plan.minutes.replace(" / month", "")} a month. Cancel anytime.
+                  {FREE_TRIAL_CALLS} free calls, then {plan.price}
+                  {plan.period} charged after your 7-day trial. Cancel anytime before then.
                 </p>
               )}
             </div>

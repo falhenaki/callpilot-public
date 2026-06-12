@@ -62,8 +62,8 @@ export default function TaskDetail() {
       {report ? (
         <>
           {report.recommendation.trim() && (
-            <section className="rounded-2xl border border-foreground/20 bg-foreground/[0.04] p-6">
-              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <section className="rounded-2xl border border-primary/30 bg-primary/[0.06] p-6">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-primary">
                 <Sparkles className="size-3.5" aria-hidden="true" /> Recommendation
               </p>
               <p className="mt-2 text-pretty text-lg font-semibold leading-snug tracking-tight">

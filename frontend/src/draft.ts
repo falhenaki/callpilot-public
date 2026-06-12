@@ -68,3 +68,27 @@ export function takePendingTask(): PendingTask | null {
     return null;
   }
 }
+
+/**
+ * The plan a visitor chose on the pricing page before signing up. Carried
+ * through signup so we send them straight to Stripe Checkout for that plan.
+ */
+const PLAN_KEY = "callpilot:plan";
+
+export function savePlanIntent(tier: string): void {
+  try {
+    localStorage.setItem(PLAN_KEY, tier);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function takePlanIntent(): string | null {
+  try {
+    const t = localStorage.getItem(PLAN_KEY);
+    if (t) localStorage.removeItem(PLAN_KEY);
+    return t;
+  } catch {
+    return null;
+  }
+}

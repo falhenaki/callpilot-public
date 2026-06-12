@@ -1,12 +1,15 @@
-import { Link } from "react-router-dom";
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { useAccount } from "../account/AccountContext";
 import { useAuth } from "../auth/AuthContext";
+import { api } from "../api";
+import { savePlanIntent } from "../draft";
 import PricingGrid from "../components/PricingGrid";
-import { Button } from "@/components/ui/button";
 
 const FAQ = [
   {
     q: "How do the free calls work?",
-    a: "Your first 2 calls are free. You add a card to get started, and you’re only charged when your free calls run out or your plan renews — cancel anytime before then.",
+    a: "Your first 2 calls (about 10 minutes of talk time) are free. You add a card to start a 7-day trial — on day 7 your card is charged $19/mo and you get the full 60-minute Starter bundle. Cancel anytime before day 7 and you won’t be charged.",
   },
   {
     q: "How does billing work?",
@@ -28,6 +31,26 @@ const FAQ = [
 
 export default function Pricing() {
   const { status } = useAuth();
+  const { account } = useAccount();
+  const navigate = useNavigate();
+  const [busyTier, setBusyTier] = useState<string | null>(null);
+
+  // Each plan card leads to payment. Signed in → straight to Stripe Checkout;
+  // anonymous → remember the plan, sign up, then check out for it.
+  const selectPlan = async (tier: string) => {
+    if (status === "signedIn") {
+      setBusyTier(tier);
+      try {
+        const { url } = await api.checkout(tier);
+        window.location.href = url;
+      } catch {
+        setBusyTier(null);
+      }
+    } else {
+      savePlanIntent(tier);
+      navigate("/signup");
+    }
+  };
 
   return (
     <div className="mx-auto max-w-5xl space-y-16">
@@ -41,20 +64,20 @@ export default function Pricing() {
         </p>
       </div>
 
-      <PricingGrid showActions={false} />
+      <PricingGrid
+        showActions
+        currentTier={account?.tier}
+        busyTier={busyTier}
+        onSubscribe={selectPlan}
+      />
 
       {status !== "signedIn" && (
-        <div className="text-center">
-          <Button asChild size="lg">
-            <Link to="/signup">Sign up to subscribe</Link>
-          </Button>
-          <p className="mt-4 text-sm text-muted-foreground">
-            Already have an account?{" "}
-            <Link to="/login" className="font-medium text-foreground underline-offset-4 hover:underline">
-              Log in
-            </Link>
-          </p>
-        </div>
+        <p className="text-center text-sm text-muted-foreground">
+          Already have an account?{" "}
+          <Link to="/login" className="font-medium text-foreground underline-offset-4 hover:underline">
+            Log in
+          </Link>
+        </p>
       )}
 
       <section className="mx-auto max-w-2xl">

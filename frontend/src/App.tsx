@@ -1,15 +1,9 @@
-import {
-  CalendarClock,
-  CreditCard,
-  ListChecks,
-  PhoneCall,
-  Plus,
-  User,
-} from "lucide-react";
+import { CalendarClock, CreditCard, ListChecks, Plus, User } from "lucide-react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useAccount } from "./account/AccountContext";
 import { useAuth } from "./auth/AuthContext";
 import type { Account } from "./types";
+import { Logomark } from "@/components/Logomark";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import Billing from "./pages/Billing";
@@ -84,8 +78,8 @@ const NAV = [
 function Logo() {
   return (
     <Link to="/" className="flex items-center gap-2 text-lg font-semibold tracking-tight">
-      <span className="flex size-7 items-center justify-center rounded-md bg-foreground text-background">
-        <PhoneCall className="size-4" aria-hidden="true" />
+      <span className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
+        <Logomark className="size-4" />
       </span>
       CallPilot
     </Link>
@@ -175,7 +169,7 @@ function MinutesMeter({ account }: { account: Account | null }) {
       <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Minutes left</p>
       <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
         <div
-          className={cn("h-full rounded-full", low ? "bg-destructive" : "bg-foreground")}
+          className={cn("h-full rounded-full", low ? "bg-destructive" : "bg-primary")}
           style={{ width: `${pctLeft}%` }}
         />
       </div>

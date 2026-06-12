@@ -33,6 +33,12 @@ export interface CreateTaskInput {
  */
 export async function createAndPlanTask(input: CreateTaskInput): Promise<Task> {
   const account = await getOrCreateAccount(input.userId, input.email);
+  // No plan, no calls — the 2 free trial calls are unlocked by registering for a
+  // plan (Starter checkout puts the card on file and starts the free trial), not
+  // before. A brand-new account is tier "none" until it has been through checkout.
+  if (!account.comped && account.tier === "none") {
+    throw new QuotaError("Choose a plan to start calling — your free calls are included.");
+  }
   if (!account.comped && secondsRemaining(account) < MIN_SECONDS) {
     throw new QuotaError("Out of call minutes");
   }

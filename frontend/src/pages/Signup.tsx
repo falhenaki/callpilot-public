@@ -3,13 +3,14 @@ import { ArrowRight, Check, PhoneCall, ShieldCheck, Star } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import * as cognito from "../auth/cognito";
-import { hasDraft } from "../draft";
+import { api } from "../api";
+import { hasDraft, takePlanIntent } from "../draft";
 import { Field } from "./Login";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 const BENEFITS = [
-  "2 calls free, then $19/mo — cancel anytime",
+  "2 calls free, then $19/mo charged after a 7-day trial — cancel anytime",
   "The agent asks, negotiates, books, and reports back",
   "Set it up in under a minute",
 ];
@@ -47,6 +48,17 @@ export default function Signup() {
     try {
       await cognito.confirmSignUp(email.trim(), code.trim());
       await signIn(email.trim(), password);
+      // If they picked a plan first, go straight to Stripe Checkout for it.
+      const plan = takePlanIntent();
+      if (plan) {
+        try {
+          const { url } = await api.checkout(plan);
+          window.location.href = url;
+          return;
+        } catch {
+          /* fall through into the app */
+        }
+      }
       // If they described a call before signing up, drop them into it.
       navigate(hasDraft() ? "/new" : "/");
     } catch (err) {
@@ -159,7 +171,7 @@ export default function Signup() {
             </Button>
             <p className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
               <ShieldCheck className="size-3.5" aria-hidden="true" />
-              2 calls free · cancel anytime before it renews.
+              2 calls free · card charged after 7 days · cancel anytime.
             </p>
           </form>
         ) : (

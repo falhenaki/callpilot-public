@@ -28,7 +28,7 @@ const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visi
 const REG_INPUT =
   "w-full rounded-lg border border-input px-3 py-2 text-sm focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/40";
 const REG_BTN =
-  "w-full rounded-lg bg-foreground py-2.5 text-sm font-semibold text-background hover:bg-foreground/90 disabled:opacity-50";
+  "w-full rounded-lg bg-primary py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50";
 
 export default function NewTask() {
   const navigate = useNavigate();
@@ -361,7 +361,7 @@ export default function NewTask() {
           {current.allowMultiple && selected.length > 0 && (
             <button
               onClick={() => answer(selected.join(", "))}
-              className={`rounded-lg bg-foreground px-4 py-2 text-sm font-semibold text-background hover:bg-foreground/90 ${FOCUS}`}
+              className={`rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 ${FOCUS}`}
             >
               Continue with {selected.length} selected
             </button>
@@ -388,7 +388,7 @@ export default function NewTask() {
               <button
                 type="submit"
                 disabled={!text.trim()}
-                className={`rounded-lg bg-foreground px-4 py-2 text-sm font-semibold text-background hover:bg-foreground/90 disabled:opacity-50 ${FOCUS}`}
+                className={`rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50 ${FOCUS}`}
               >
                 Send
               </button>
@@ -621,7 +621,7 @@ export default function NewTask() {
               <p className="text-sm font-medium text-amber-900">{billingBlock}</p>
               <Link
                 to="/billing"
-                className={`mt-3 inline-block rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-background hover:bg-amber-700 ${FOCUS}`}
+                className={`mt-3 inline-block rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-amber-700 ${FOCUS}`}
               >
                 Go to Billing →
               </Link>
@@ -632,7 +632,7 @@ export default function NewTask() {
             <button
               onClick={confirm}
               disabled={creating}
-              className={`mt-4 w-full rounded-lg bg-foreground py-3 text-sm font-semibold text-background hover:bg-foreground/90 disabled:opacity-50 ${FOCUS}`}
+              className={`mt-4 w-full rounded-lg bg-primary py-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50 ${FOCUS}`}
             >
               {creating
                 ? "Working…"
@@ -800,7 +800,7 @@ function Stepper({ done }: { done: boolean }) {
           <span
             aria-hidden="true"
             className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-semibold ${
-              i <= active ? "bg-foreground text-background" : "bg-secondary text-muted-foreground"
+              i <= active ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground"
             }`}
           >
             {i + 1}
@@ -835,7 +835,7 @@ function Bubble({ role, text }: { role: "agent" | "user" | "assistant"; text: st
     <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
       <div
         className={`max-w-[80%] whitespace-pre-wrap break-words rounded-2xl px-4 py-2 text-sm ${
-          isUser ? "bg-foreground text-background" : "bg-secondary text-foreground"
+          isUser ? "bg-primary text-primary-foreground" : "bg-secondary text-foreground"
         }`}
       >
         {text}
