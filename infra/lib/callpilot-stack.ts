@@ -14,7 +14,9 @@ import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as nodejs from "aws-cdk-lib/aws-lambda-nodejs";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as s3deploy from "aws-cdk-lib/aws-s3-deployment";
+import * as sqs from "aws-cdk-lib/aws-sqs";
 import { Construct } from "constructs";
+import { OpsMonitoring, MonitoredFn } from "./ops-monitoring";
 
 const HANDLERS_DIR = path.join(__dirname, "../../backend/src/handlers");
 const FRONTEND_DIST = path.join(__dirname, "../../frontend/dist");
@@ -86,6 +88,34 @@ export class CallPilotStack extends cdk.Stack {
       selfSignUpEnabled: true,
       signInAliases: { email: true },
       autoVerify: { email: true },
+      // Branded sign-up verification email (warm/emerald CallPilot identity).
+      userVerification: {
+        emailStyle: cognito.VerificationEmailStyle.CODE,
+        emailSubject: "Confirm your email — CallPilot",
+        emailBody: [
+          '<div style="margin:0;padding:32px 16px;background:#f7f6f2;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;">',
+          '<table role="presentation" align="center" width="440" cellpadding="0" cellspacing="0" style="width:440px;max-width:100%;background:#ffffff;border:1px solid #e6e2d9;border-radius:14px;">',
+          '<tr><td style="padding:28px 32px 0;">',
+          '<span style="display:inline-block;width:24px;height:24px;background:#0e8a5f;border-radius:7px;vertical-align:middle;"></span>',
+          '<span style="vertical-align:middle;margin-left:8px;font-size:18px;font-weight:700;color:#1c1a17;">CallPilot</span>',
+          '</td></tr>',
+          '<tr><td style="padding:22px 32px 0;">',
+          '<h1 style="margin:0;font-size:20px;font-weight:700;color:#1c1a17;">Confirm your email</h1>',
+          '<p style="margin:10px 0 0;font-size:14px;line-height:1.55;color:#6f6c66;">Enter this code to verify your account and start handing off the calls you keep putting off.</p>',
+          '</td></tr>',
+          '<tr><td style="padding:20px 32px 0;">',
+          '<div style="background:#f7f6f2;border:1px solid #e6e2d9;border-radius:10px;padding:18px;text-align:center;">',
+          '<span style="font-size:30px;font-weight:700;letter-spacing:10px;color:#0e8a5f;font-family:Menlo,Consolas,monospace;">{####}</span>',
+          '</div>',
+          '</td></tr>',
+          '<tr><td style="padding:18px 32px 30px;">',
+          '<p style="margin:0;font-size:12px;line-height:1.5;color:#8d8a84;">If you didn\'t create a CallPilot account, you can safely ignore this email.</p>',
+          '</td></tr>',
+          '</table>',
+          '<p style="text-align:center;margin:16px 0 0;font-size:11px;color:#a8a49c;">CallPilot — AI phone calls on your behalf</p>',
+          '</div>',
+        ].join(""),
+      },
       standardAttributes: { email: { required: true, mutable: false } },
       passwordPolicy: {
         minLength: 8,
@@ -211,9 +241,14 @@ export class CallPilotStack extends cdk.Stack {
         REPORT_FUNCTION_NAME: reportFn.functionName,
       },
     });
+    const sweepDlq = new sqs.Queue(this, "SweepDlq", {
+      retentionPeriod: cdk.Duration.days(14),
+    });
     new events.Rule(this, "SweepSchedule", {
       schedule: events.Schedule.rate(cdk.Duration.minutes(1)),
-      targets: [new targets.LambdaFunction(sweepCallsFn)],
+      targets: [
+        new targets.LambdaFunction(sweepCallsFn, { deadLetterQueue: sweepDlq, retryAttempts: 2 }),
+      ],
     });
 
     // Account + billing.
@@ -237,38 +272,57 @@ export class CallPilotStack extends cdk.Stack {
       timeout: cdk.Duration.minutes(2),
       environment: { PLAN_FUNCTION_NAME: planFn.functionName },
     });
+    const scheduleTickDlq = new sqs.Queue(this, "ScheduleTickDlq", {
+      retentionPeriod: cdk.Duration.days(14),
+    });
     new events.Rule(this, "ScheduleTick", {
       schedule: events.Schedule.rate(cdk.Duration.minutes(1)),
-      targets: [new targets.LambdaFunction(runSchedulesFn)],
+      targets: [
+        new targets.LambdaFunction(runSchedulesFn, {
+          deadLetterQueue: scheduleTickDlq,
+          retryAttempts: 2,
+        }),
+      ],
     });
     const stripeWebhookFn = makeFn("StripeWebhookFn", "stripeWebhook.ts", {
       environment: { ...stripeEnv, STRIPE_WEBHOOK_SECRET: stripeWebhookSecret },
     });
 
-    for (const fn of [
-      planFn,
-      reportFn,
-      createTaskFn,
-      listTasksFn,
-      getTaskFn,
-      webhookFn,
-      intakeFn,
-      getCallAudioFn,
-      cancelCallFn,
-      sweepCallsFn,
-      getMeFn,
-      updateProfileFn,
-      checkoutFn,
-      portalFn,
-      promoFn,
-      stripeWebhookFn,
-      createScheduleFn,
-      listSchedulesFn,
-      deleteScheduleFn,
-      runSchedulesFn,
-    ]) {
+    // Every-minute scheduled functions tolerate a couple of transient errors
+    // per period so a single blip doesn't open a bug issue.
+    const allFns: MonitoredFn[] = [
+      { fn: planFn, name: "PlanTaskFn" },
+      { fn: reportFn, name: "GenerateReportFn" },
+      { fn: createTaskFn, name: "CreateTaskFn" },
+      { fn: listTasksFn, name: "ListTasksFn" },
+      { fn: getTaskFn, name: "GetTaskFn" },
+      { fn: webhookFn, name: "ElevenLabsWebhookFn" },
+      { fn: intakeFn, name: "IntakeFn" },
+      { fn: getCallAudioFn, name: "GetCallAudioFn" },
+      { fn: cancelCallFn, name: "CancelCallFn" },
+      { fn: sweepCallsFn, name: "SweepCallsFn", errorsPerPeriod: 3, dlq: sweepDlq },
+      { fn: getMeFn, name: "GetMeFn" },
+      { fn: updateProfileFn, name: "UpdateProfileFn" },
+      { fn: checkoutFn, name: "CreateCheckoutFn" },
+      { fn: portalFn, name: "CreatePortalFn" },
+      { fn: promoFn, name: "RedeemPromoFn" },
+      { fn: stripeWebhookFn, name: "StripeWebhookFn" },
+      { fn: createScheduleFn, name: "CreateScheduleFn" },
+      { fn: listSchedulesFn, name: "ListSchedulesFn" },
+      { fn: deleteScheduleFn, name: "DeleteScheduleFn" },
+      { fn: runSchedulesFn, name: "RunSchedulesFn", errorsPerPeriod: 3, dlq: scheduleTickDlq },
+    ];
+    for (const { fn } of allFns) {
       table.grantReadWriteData(fn);
     }
+
+    new OpsMonitoring(this, "Ops", {
+      project: "callpilot",
+      repo: "your-org/callpilot",
+      // Node runtime: console.error / runtime invoke errors log an ERROR level.
+      runtimeDefaultPattern: '?"ERROR" ?"Task timed out"',
+      functions: allFns,
+    });
     planFn.grantInvoke(createTaskFn);
     planFn.grantInvoke(runSchedulesFn);
     reportFn.grantInvoke(webhookFn);

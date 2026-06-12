@@ -1,0 +1,122 @@
+// ops-monitoring v1 — canonical copy: github.com/your-org/ops/templates/ops-monitoring.ts
+// Copy this file into <project>/infra/lib/ and wire it after your Lambdas are
+// defined. Alarms publish to the shared "ops-alerts" SNS topic (OpsStack in
+// the ops repo), whose triage Lambda files deduped GitHub issues.
+//
+// Caveat: the log-pattern MetricFilter requires the function's log group to
+// exist. It does for any function that has run at least once; for a brand-new
+// function either invoke it once before deploying this, or set
+// `logErrorPattern: false` for that function initially.
+
+import * as cdk from "aws-cdk-lib";
+import { Construct } from "constructs";
+import * as lambda from "aws-cdk-lib/aws-lambda";
+import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
+import * as cwactions from "aws-cdk-lib/aws-cloudwatch-actions";
+import * as logs from "aws-cdk-lib/aws-logs";
+import * as sns from "aws-cdk-lib/aws-sns";
+import * as sqs from "aws-cdk-lib/aws-sqs";
+
+export interface MonitoredFn {
+  fn: lambda.IFunction;
+  /** Short stable name used in alarm names and issue titles, e.g. "ApiFn". */
+  name: string;
+  /** Alarm when this DLQ has any visible messages. */
+  dlq?: sqs.IQueue;
+  /** Errors tolerated per 5-min period before alarming. Default 1. Raise for
+   *  functions invoked every minute so a single transient blip stays quiet. */
+  errorsPerPeriod?: number;
+  /** Override the log filter pattern for this function; false disables it. */
+  logErrorPattern?: string | false;
+}
+
+export interface OpsMonitoringProps {
+  /** Short project slug used in alarm names, e.g. "submitbox". */
+  project: string;
+  /** GitHub repo that should receive bug issues, e.g. "your-org/callpilot". */
+  repo: string;
+  functions: MonitoredFn[];
+  /** Project-wide default log filter pattern.
+   *  Python: '?"[ERROR]" ?"Traceback"'  Node: '?"ERROR" ?"\\"level\\":\\"error\\""' */
+  runtimeDefaultPattern?: string;
+  /** Defaults to the conventional ops-alerts topic in this account/region. */
+  alertsTopicArn?: string;
+}
+
+export class OpsMonitoring extends Construct {
+  constructor(scope: Construct, id: string, props: OpsMonitoringProps) {
+    super(scope, id);
+
+    const stack = cdk.Stack.of(this);
+    const topic = sns.Topic.fromTopicArn(
+      this,
+      "AlertsTopic",
+      props.alertsTopicArn ?? `arn:aws:sns:${stack.region}:${stack.account}:ops-alerts`
+    );
+    const alert = new cwactions.SnsAction(topic);
+    const defaultPattern = props.runtimeDefaultPattern ?? '?"ERROR" ?"Traceback"';
+
+    const describe = (fn: string, kind: string, logGroup?: string) =>
+      JSON.stringify({ project: props.project, repo: props.repo, fn, kind, logGroup });
+
+    for (const m of props.functions) {
+      const logGroupName = `/aws/lambda/${m.fn.functionName}`;
+      const threshold = m.errorsPerPeriod ?? 1;
+
+      new cloudwatch.Alarm(this, `${m.name}Errors`, {
+        alarmName: `${props.project}-${m.name}-errors`,
+        alarmDescription: describe(m.name, "errors", logGroupName),
+        metric: m.fn.metricErrors({ period: cdk.Duration.minutes(5), statistic: "Sum" }),
+        threshold,
+        evaluationPeriods: 1,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      }).addAlarmAction(alert);
+
+      new cloudwatch.Alarm(this, `${m.name}Throttles`, {
+        alarmName: `${props.project}-${m.name}-throttles`,
+        alarmDescription: describe(m.name, "throttles", logGroupName),
+        metric: m.fn.metricThrottles({ period: cdk.Duration.minutes(5), statistic: "Sum" }),
+        threshold: 1,
+        evaluationPeriods: 1,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      }).addAlarmAction(alert);
+
+      const pattern = m.logErrorPattern ?? defaultPattern;
+      if (pattern !== false) {
+        const filter = new logs.MetricFilter(this, `${m.name}LogErrors`, {
+          logGroup: logs.LogGroup.fromLogGroupName(this, `${m.name}LogGroup`, logGroupName),
+          filterPattern: logs.FilterPattern.literal(pattern),
+          metricNamespace: `Ops/${props.project}`,
+          metricName: `${m.name}LogErrors`,
+          metricValue: "1",
+        });
+        new cloudwatch.Alarm(this, `${m.name}LogErrorsAlarm`, {
+          alarmName: `${props.project}-${m.name}-log-errors`,
+          alarmDescription: describe(m.name, "log-errors", logGroupName),
+          metric: filter.metric({ period: cdk.Duration.minutes(5), statistic: "Sum" }),
+          threshold,
+          evaluationPeriods: 1,
+          comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+          treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+        }).addAlarmAction(alert);
+      }
+
+      if (m.dlq) {
+        new cloudwatch.Alarm(this, `${m.name}Dlq`, {
+          alarmName: `${props.project}-${m.name}-dlq`,
+          alarmDescription: describe(m.name, "dlq", logGroupName),
+          metric: m.dlq.metricApproximateNumberOfMessagesVisible({
+            period: cdk.Duration.minutes(5),
+            statistic: "Maximum",
+          }),
+          threshold: 1,
+          evaluationPeriods: 1,
+          comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+          treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+        }).addAlarmAction(alert);
+      }
+    }
+  }
+}
