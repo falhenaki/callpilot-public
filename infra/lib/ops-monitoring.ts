@@ -28,6 +28,16 @@ export interface MonitoredFn {
   errorsPerPeriod?: number;
   /** Override the log filter pattern for this function; false disables it. */
   logErrorPattern?: string | false;
+  /** For SCHEDULED functions: how often it's expected to run, per hour
+   *  (e.g. every-5-min = 12, every-minute = 60). Adds a liveness alarm that
+   *  fires if the function STOPS running entirely — the silent-failure class
+   *  plain error alarms miss. Omit for request-driven functions. */
+  scheduleRatePerHour?: number;
+  /** Mark this function's invocation rate as a business signal. Adds a
+   *  CloudWatch anomaly-detection alarm: the ML band learns normal volume and
+   *  fires on a sharp drop/spike. Age/usage-aware — new or zero-traffic
+   *  projects get a wide band (no false alarms) that tightens as history grows. */
+  businessMetric?: boolean;
 }
 
 export interface OpsMonitoringProps {
@@ -116,6 +126,58 @@ export class OpsMonitoring extends Construct {
           comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
           treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
         }).addAlarmAction(alert);
+      }
+
+      // A1 — liveness: a scheduled function that STOPS running emits no errors,
+      // so error alarms stay silent. Alarm if Invocations < 1 over a window of
+      // ~3 expected intervals. treatMissingData BREACHING: no data == not running.
+      if (m.scheduleRatePerHour && m.scheduleRatePerHour > 0) {
+        const intervalMin = 60 / m.scheduleRatePerHour;
+        const windowMin = Math.max(15, Math.ceil(intervalMin * 3));
+        new cloudwatch.Alarm(this, `${m.name}Liveness`, {
+          alarmName: `${props.project}-${m.name}-liveness`,
+          alarmDescription: describe(m.name, "liveness", logGroupName),
+          metric: m.fn.metricInvocations({ period: cdk.Duration.minutes(windowMin), statistic: "Sum" }),
+          threshold: 1,
+          evaluationPeriods: 1,
+          comparisonOperator: cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD,
+          treatMissingData: cloudwatch.TreatMissingData.BREACHING,
+        }).addAlarmAction(alert);
+      }
+
+      // A3 — business-volume anomaly: ML band on invocation rate. Wide (no
+      // alarms) until enough history accrues, then fires on sharp drop/spike.
+      if (m.businessMetric) {
+        const invocations = m.fn.metricInvocations({ period: cdk.Duration.hours(1), statistic: "Sum" });
+        const anomaly = new cloudwatch.CfnAnomalyDetector(this, `${m.name}AnomalyDetector`, {
+          namespace: "AWS/Lambda",
+          metricName: "Invocations",
+          stat: "Sum",
+          dimensions: [{ name: "FunctionName", value: m.fn.functionName }],
+        });
+        const alarm = new cloudwatch.CfnAlarm(this, `${m.name}AnomalyAlarm`, {
+          alarmName: `${props.project}-${m.name}-anomaly`,
+          alarmDescription: describe(m.name, "anomaly", logGroupName),
+          comparisonOperator: "LessThanLowerOrGreaterThanUpperThreshold",
+          evaluationPeriods: 2,
+          thresholdMetricId: "ad1",
+          treatMissingData: "notBreaching",
+          alarmActions: [topic.topicArn],
+          metrics: [
+            {
+              id: "m1",
+              metricStat: {
+                metric: { namespace: "AWS/Lambda", metricName: "Invocations", dimensions: [{ name: "FunctionName", value: m.fn.functionName }] },
+                period: 3600,
+                stat: "Sum",
+              },
+              returnData: true,
+            },
+            { id: "ad1", expression: "ANOMALY_DETECTION_BAND(m1, 2)", label: "expected band", returnData: true },
+          ],
+        });
+        alarm.addDependency(anomaly);
+        void invocations;
       }
     }
   }

@@ -293,14 +293,15 @@ export class CallPilotStack extends cdk.Stack {
     const allFns: MonitoredFn[] = [
       { fn: planFn, name: "PlanTaskFn" },
       { fn: reportFn, name: "GenerateReportFn" },
-      { fn: createTaskFn, name: "CreateTaskFn" },
+      // CreateTaskFn invocations ≈ calls requested — business-volume anomaly.
+      { fn: createTaskFn, name: "CreateTaskFn", businessMetric: true },
       { fn: listTasksFn, name: "ListTasksFn" },
       { fn: getTaskFn, name: "GetTaskFn" },
       { fn: webhookFn, name: "ElevenLabsWebhookFn" },
       { fn: intakeFn, name: "IntakeFn" },
       { fn: getCallAudioFn, name: "GetCallAudioFn" },
       { fn: cancelCallFn, name: "CancelCallFn" },
-      { fn: sweepCallsFn, name: "SweepCallsFn", errorsPerPeriod: 3, dlq: sweepDlq },
+      { fn: sweepCallsFn, name: "SweepCallsFn", errorsPerPeriod: 3, dlq: sweepDlq, scheduleRatePerHour: 60 },
       { fn: getMeFn, name: "GetMeFn" },
       { fn: updateProfileFn, name: "UpdateProfileFn" },
       { fn: checkoutFn, name: "CreateCheckoutFn" },
@@ -310,7 +311,7 @@ export class CallPilotStack extends cdk.Stack {
       { fn: createScheduleFn, name: "CreateScheduleFn" },
       { fn: listSchedulesFn, name: "ListSchedulesFn" },
       { fn: deleteScheduleFn, name: "DeleteScheduleFn" },
-      { fn: runSchedulesFn, name: "RunSchedulesFn", errorsPerPeriod: 3, dlq: scheduleTickDlq },
+      { fn: runSchedulesFn, name: "RunSchedulesFn", errorsPerPeriod: 3, dlq: scheduleTickDlq, scheduleRatePerHour: 60 },
     ];
     for (const { fn } of allFns) {
       table.grantReadWriteData(fn);
