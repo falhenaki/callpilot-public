@@ -36,6 +36,7 @@ export async function handler(event: PlanTaskEvent): Promise<void> {
         language: languageLabel(task.language ?? "en"),
         knowledge: knowledge || undefined,
         previousCalls: task.previousCallsContext,
+        style: task.style,
       },
     );
     await updateTask(task.taskId, { plan, title: plan.title });

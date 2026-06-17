@@ -77,15 +77,43 @@ function clean(item: Record<string, unknown>): Account {
   return rest as unknown as Account;
 }
 
-/** Fetch the account, creating a default (tier `none`, 0 quota) on first access. */
-export async function getOrCreateAccount(userId: string, email: string): Promise<Account> {
+/**
+ * Fetch the account, creating a default (tier `none`, 0 quota) on first access.
+ * `name` (from the Cognito sign-up attribute) seeds the profile on creation, and
+ * backfills an existing account that predates name collection / was created lazily.
+ */
+export async function getOrCreateAccount(
+  userId: string,
+  email: string,
+  name?: string,
+): Promise<Account> {
+  const cleanName = name?.trim() || undefined;
   const existing = await getAccount(userId);
-  if (existing) return existing;
+  if (existing) {
+    // Backfill the name once we know it but it was never stored (e.g. account
+    // auto-created before the name reached us, or pre-dates name collection).
+    // Targeted update so we never clobber callbackNumber / knowledge, and
+    // if_not_exists guards against a name set concurrently.
+    if (cleanName && !existing.name) {
+      await doc.send(
+        new UpdateCommand({
+          TableName: TABLE_NAME,
+          Key: accountKey(userId),
+          UpdateExpression: "SET #name = if_not_exists(#name, :name), updatedAt = :now",
+          ExpressionAttributeNames: { "#name": "name" },
+          ExpressionAttributeValues: { ":name": cleanName, ":now": new Date().toISOString() },
+        }),
+      );
+      return { ...existing, name: cleanName };
+    }
+    return existing;
+  }
 
   const now = new Date().toISOString();
   const account: Account = {
     userId,
     email,
+    name: cleanName,
     tier: "none",
     secondsQuota: 0, // no calls until a card is on file (Starter trial)
     secondsUsed: 0,
@@ -99,8 +127,9 @@ export async function getOrCreateAccount(userId: string, email: string): Promise
       TableName: TABLE_NAME,
       Key: accountKey(userId),
       UpdateExpression:
-        "SET #type = :type, userId = :userId, email = if_not_exists(email, :email), tier = if_not_exists(tier, :tier), secondsQuota = if_not_exists(secondsQuota, :zero), secondsUsed = if_not_exists(secondsUsed, :zero), comped = if_not_exists(comped, :false), createdAt = if_not_exists(createdAt, :now), updatedAt = :now",
-      ExpressionAttributeNames: { "#type": "type" },
+        "SET #type = :type, userId = :userId, email = if_not_exists(email, :email), tier = if_not_exists(tier, :tier), secondsQuota = if_not_exists(secondsQuota, :zero), secondsUsed = if_not_exists(secondsUsed, :zero), comped = if_not_exists(comped, :false), createdAt = if_not_exists(createdAt, :now), updatedAt = :now" +
+        (cleanName ? ", #name = if_not_exists(#name, :name)" : ""),
+      ExpressionAttributeNames: { "#type": "type", ...(cleanName ? { "#name": "name" } : {}) },
       ExpressionAttributeValues: {
         ":type": "account",
         ":userId": userId,
@@ -109,6 +138,7 @@ export async function getOrCreateAccount(userId: string, email: string): Promise
         ":zero": 0,
         ":false": false,
         ":now": now,
+        ...(cleanName ? { ":name": cleanName } : {}),
       },
     }),
   );

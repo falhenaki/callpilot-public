@@ -5,6 +5,7 @@ import { useAuth } from "../auth/AuthContext";
 import { api } from "../api";
 import { savePlanIntent } from "../draft";
 import PricingGrid from "../components/PricingGrid";
+import { Aurora } from "@/components/Aurora";
 
 const FAQ = [
   {
@@ -53,9 +54,11 @@ export default function Pricing() {
   };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-16">
+    <div className="relative isolate mx-auto max-w-5xl space-y-16 overflow-hidden">
+      <Aurora className="-z-10" intensity="subtle" />
       <div className="mx-auto max-w-xl text-center">
-        <h1 className="text-balance text-4xl font-semibold tracking-tight">
+        <p className="telemetry text-primary">Pricing</p>
+        <h1 className="mt-3 text-balance text-4xl font-semibold tracking-tight">
           Two calls free, then pay by the minute
         </h1>
         <p className="mt-3 text-pretty text-muted-foreground">
@@ -81,10 +84,14 @@ export default function Pricing() {
       )}
 
       <section className="mx-auto max-w-2xl">
-        <h2 className="text-center text-2xl font-semibold tracking-tight">Common questions</h2>
-        <dl className="mt-8 divide-y divide-border border-y border-border">
+        <p className="telemetry text-center text-primary">FAQ</p>
+        <h2 className="mt-3 text-center text-2xl font-semibold tracking-tight">Common questions</h2>
+        <dl className="mt-8 space-y-3">
           {FAQ.map((item) => (
-            <div key={item.q} className="py-5">
+            <div
+              key={item.q}
+              className="rounded-2xl border border-border/70 bg-card/50 p-5 backdrop-blur-sm"
+            >
               <dt className="font-medium tracking-tight">{item.q}</dt>
               <dd className="mt-1.5 text-sm text-muted-foreground">{item.a}</dd>
             </div>

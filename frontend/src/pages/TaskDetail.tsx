@@ -5,6 +5,7 @@ import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import StatusBadge from "../components/StatusBadge";
 import type { Call, ComparisonRow, TaskBundle } from "../types";
+import { Aurora, SignalBars } from "@/components/Aurora";
 import { cn } from "@/lib/utils";
 
 const ACTIVE_STATUSES = ["planning", "calling", "generating_report"];
@@ -32,6 +33,10 @@ export default function TaskDetail() {
 
   const { task, calls, report } = bundle;
   const callByName = (name: string) => calls.find((c) => c.businessName === name);
+  // Derived (presentational): the comparison row the recommendation points at, so
+  // we can highlight it as "Best". Falls back to none when no name is mentioned.
+  const rec = report?.recommendation?.toLowerCase() ?? "";
+  const isBest = (name: string) => !!name && rec.includes(name.toLowerCase());
 
   return (
     <div className="space-y-6">
@@ -44,7 +49,8 @@ export default function TaskDetail() {
 
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{task.title}</h1>
+          <p className="telemetry text-primary">Mission</p>
+          <h1 className="mt-1.5 text-2xl font-semibold tracking-tight">{task.title}</h1>
           <p className="mt-1 text-pretty text-sm text-muted-foreground">{task.description}</p>
         </div>
         <StatusBadge status={task.status} />
@@ -54,7 +60,7 @@ export default function TaskDetail() {
         <Notice text="On it — placing your calls. This runs in the background; your report lands here when the calls wrap up." />
       )}
       {task.status === "failed" && task.error && (
-        <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
+        <div className="rounded-2xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive backdrop-blur-sm">
           {task.error}
         </div>
       )}
@@ -62,11 +68,12 @@ export default function TaskDetail() {
       {report ? (
         <>
           {report.recommendation.trim() && (
-            <section className="rounded-2xl border border-primary/30 bg-primary/[0.06] p-6">
-              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-primary">
+            <section className="relative isolate overflow-hidden rounded-2xl border border-primary/30 bg-primary/[0.07] p-6 text-foreground shadow-[var(--glow-soft)] backdrop-blur-sm">
+              <Aurora className="-z-10" intensity="subtle" />
+              <p className="telemetry flex items-center gap-1.5 text-primary">
                 <Sparkles className="size-3.5" aria-hidden="true" /> Recommendation
               </p>
-              <p className="mt-2 text-pretty text-lg font-semibold leading-snug tracking-tight">
+              <p className="mt-3 text-pretty text-lg font-semibold leading-snug tracking-tight">
                 {report.recommendation}
               </p>
             </section>
@@ -75,32 +82,33 @@ export default function TaskDetail() {
           {report.comparison.length > 0 && (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {report.comparison.map((row) => (
-                <ComparisonCard key={row.businessName} row={row} call={callByName(row.businessName)} />
+                <ComparisonCard
+                  key={row.businessName}
+                  row={row}
+                  call={callByName(row.businessName)}
+                  best={isBest(row.businessName)}
+                />
               ))}
             </div>
           )}
 
-          <details className="group rounded-xl border border-border bg-card">
+          <details className="group rounded-2xl border border-border/70 bg-card/50 backdrop-blur-sm">
             <summary className="flex cursor-pointer list-none items-center justify-between p-4 text-sm font-medium">
-              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Full report
-              </span>
+              <span className="telemetry text-muted-foreground">Full report</span>
               <ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
             </summary>
-            <div className="prose prose-sm prose-stone max-w-none border-t border-border px-4 pb-4 pt-3 dark:prose-invert">
+            <div className="prose prose-sm prose-invert max-w-none border-t border-border/70 px-4 pb-4 pt-3">
               <ReactMarkdown>{report.markdown}</ReactMarkdown>
             </div>
           </details>
 
           {task.plan && (
-            <details className="group rounded-xl border border-border bg-card">
+            <details className="group rounded-2xl border border-border/70 bg-card/50 backdrop-blur-sm">
               <summary className="flex cursor-pointer list-none items-center justify-between p-4 text-sm font-medium">
-                <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Call plan & questions
-                </span>
+                <span className="telemetry text-muted-foreground">Call plan &amp; questions</span>
                 <ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
               </summary>
-              <div className="border-t border-border px-4 pb-4 pt-3 text-sm">
+              <div className="border-t border-border/70 px-4 pb-4 pt-3 text-sm">
                 <p>{task.plan.objective}</p>
                 <ul className="mt-3 list-inside list-disc space-y-1 text-muted-foreground">
                   {task.plan.questions.map((q) => (
@@ -114,8 +122,8 @@ export default function TaskDetail() {
       ) : (
         <>
           {task.plan && (
-            <section className="rounded-xl border border-border bg-card p-5">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Call plan</h2>
+            <section className="rounded-2xl border border-border/70 bg-card/50 p-5 backdrop-blur-sm">
+              <h2 className="telemetry text-primary">Call plan</h2>
               <p className="mt-2 text-sm">{task.plan.objective}</p>
               <ul className="mt-3 list-inside list-disc space-y-1 text-sm text-muted-foreground">
                 {task.plan.questions.map((q) => (
@@ -126,9 +134,7 @@ export default function TaskDetail() {
           )}
 
           <section className="space-y-3">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Calls ({calls.length})
-            </h2>
+            <h2 className="telemetry text-primary">Calls ({calls.length})</h2>
             {calls.map((call) => (
               <CallCard key={call.callId} call={call} />
             ))}
@@ -145,29 +151,42 @@ export default function TaskDetail() {
 
 function Notice({ text }: { text: string }) {
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-border bg-secondary/50 p-4 text-sm">
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-foreground text-background">
+    <div className="relative isolate flex items-center gap-3 overflow-hidden rounded-2xl border border-primary/30 bg-primary/[0.07] p-4 text-sm backdrop-blur-sm">
+      <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-primary/30 bg-primary/15 text-primary shadow-[var(--glow-soft)]">
         <Phone className="size-3.5" aria-hidden="true" />
       </span>
-      <p className="text-muted-foreground">{text}</p>
+      <p className="text-foreground/80">{text}</p>
+      <SignalBars className="ml-auto shrink-0 text-primary [height:0.8rem]" />
     </div>
   );
 }
 
-function ComparisonCard({ row, call }: { row: ComparisonRow; call?: Call }) {
+function ComparisonCard({ row, call, best }: { row: ComparisonRow; call?: Call; best?: boolean }) {
   return (
-    <div className="flex flex-col rounded-xl border border-border bg-card p-4 shadow-xs">
+    <div
+      className={cn(
+        "relative flex flex-col rounded-2xl border p-4 backdrop-blur-sm transition-colors",
+        best
+          ? "border-primary bg-primary/[0.06] shadow-[var(--glow-soft)]"
+          : "border-border/70 bg-card/50",
+      )}
+    >
+      {best && (
+        <span className="telemetry absolute -top-2.5 left-4 inline-flex items-center gap-1 rounded-full border border-primary/40 bg-background px-2 py-0.5 text-primary shadow-[var(--glow-signal)]">
+          <Sparkles className="size-3" aria-hidden="true" /> Best
+        </span>
+      )}
       <div className="flex items-start justify-between gap-2">
         <p className="font-medium tracking-tight" translate="no">
           {row.businessName}
         </p>
         {call && <StatusBadge status={call.status} />}
       </div>
-      <p className="mt-2 text-lg font-semibold tabular-nums">{row.price}</p>
+      <p className={cn("mt-2 text-lg font-semibold tabular-nums", best && "text-primary")}>{row.price}</p>
       <p className="text-sm text-muted-foreground">{row.availability}</p>
       {row.notes && <p className="mt-2 text-sm text-muted-foreground">{row.notes}</p>}
       {call && (
-        <div className="mt-3 border-t border-border pt-3">
+        <div className="mt-3 border-t border-border/70 pt-3">
           <CallMedia call={call} />
         </div>
       )}
@@ -208,7 +227,7 @@ function CallMedia({ call }: { call: Call }) {
           <button
             onClick={loadAudio}
             disabled={loadingAudio}
-            className="text-xs font-medium text-foreground underline-offset-2 hover:underline disabled:opacity-50"
+            className="text-xs font-medium text-primary underline-offset-2 hover:underline disabled:opacity-50"
           >
             {loadingAudio ? "Loading…" : "▶ Listen"}
           </button>
@@ -216,7 +235,7 @@ function CallMedia({ call }: { call: Call }) {
         {hasTranscript && (
           <button
             onClick={() => setShowTranscript((v) => !v)}
-            className="text-xs font-medium text-foreground underline-offset-2 hover:underline"
+            className="text-xs font-medium text-foreground underline-offset-2 hover:text-primary hover:underline"
           >
             {showTranscript ? "Hide transcript" : "Transcript"}
           </button>
@@ -234,10 +253,12 @@ function CallMedia({ call }: { call: Call }) {
 
 function Transcript({ call }: { call: Call }) {
   return (
-    <div className="mt-2 max-h-72 space-y-2 overflow-y-auto rounded-lg bg-secondary/50 p-3">
+    <div className="mt-2 max-h-72 space-y-2 overflow-y-auto rounded-xl border border-border/70 bg-secondary/40 p-3">
       {call.transcript?.map((turn, i) => (
         <p key={i} className="text-xs leading-relaxed">
-          <span className="font-semibold">{turn.role === "agent" ? "Agent" : call.businessName}:</span>{" "}
+          <span className={cn("font-semibold", turn.role === "agent" && "text-primary")}>
+            {turn.role === "agent" ? "Agent" : call.businessName}:
+          </span>{" "}
           {turn.message}
         </p>
       ))}
@@ -258,9 +279,17 @@ function CallCard({ call }: { call: Call }) {
   };
 
   const isLive = call.status === "calling" && !!call.transcript && call.transcript.length > 0;
+  const onCall = call.status === "calling";
 
   return (
-    <div className="rounded-xl border border-border bg-card p-4">
+    <div
+      className={cn(
+        "rounded-2xl border p-4 backdrop-blur-sm transition-colors",
+        onCall
+          ? "border-primary/30 bg-card/50 shadow-[var(--glow-soft)]"
+          : "border-border/70 bg-card/50",
+      )}
+    >
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="font-medium" translate="no">
@@ -278,22 +307,22 @@ function CallCard({ call }: { call: Call }) {
       {call.summary && <p className="mt-3 text-sm text-muted-foreground">{call.summary}</p>}
 
       {(call.status === "completed" || isLive) && (
-        <div className="mt-3 border-t border-border pt-3">
+        <div className="mt-3 border-t border-border/70 pt-3">
           {isLive ? <Transcript call={call} /> : <CallMedia call={call} />}
         </div>
       )}
 
       {call.status === "calling" && (
         <div className="mt-3 flex items-center justify-between gap-3">
-          <span className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span className="size-1.5 animate-pulse rounded-full bg-foreground motion-reduce:animate-none" />
+          <span className="flex items-center gap-2 text-xs text-primary">
+            <span className="size-1.5 rounded-full bg-primary shadow-[var(--glow-signal)] animate-signal-pulse motion-reduce:animate-none" />
             {isLive ? "Live transcript" : "On the call — transcript appears moments after it ends."}
           </span>
           <button
             onClick={cancelCall}
             disabled={cancelling}
             className={cn(
-              "shrink-0 rounded-lg border border-border px-3 py-1 text-xs font-medium transition-colors",
+              "shrink-0 rounded-lg border border-border/70 bg-card/50 px-3 py-1 text-xs font-medium transition-colors",
               "hover:border-destructive/40 hover:text-destructive disabled:opacity-50",
             )}
           >

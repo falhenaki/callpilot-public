@@ -5,6 +5,8 @@ export class UnauthorizedError extends Error {}
 export interface AuthIdentity {
   userId: string;
   email: string;
+  /** Display name from the Cognito `name` attribute, set at sign-up. */
+  name?: string;
 }
 
 /**
@@ -21,5 +23,6 @@ export function getIdentity(event: APIGatewayProxyEventV2WithJWTAuthorizer): Aut
     throw new UnauthorizedError("Missing authenticated user");
   }
   const email = typeof claims?.email === "string" ? claims.email : "";
-  return { userId, email };
+  const name = typeof claims?.name === "string" && claims.name.trim() ? claims.name.trim() : undefined;
+  return { userId, email, name };
 }

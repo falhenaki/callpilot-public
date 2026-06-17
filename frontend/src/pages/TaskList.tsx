@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { api } from "../api";
 import StatusBadge from "../components/StatusBadge";
 import type { Task, TaskStatus } from "../types";
+import { Aurora, SignalBars } from "@/components/Aurora";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -25,9 +26,10 @@ export default function TaskList() {
 
   if (tasks.length === 0) {
     return (
-      <div className="rounded-2xl border border-dashed border-border bg-card p-12 text-center">
-        <span className="mx-auto flex size-12 items-center justify-center rounded-xl border border-border bg-secondary">
-          <PhoneCall className="size-5 text-foreground" aria-hidden="true" />
+      <div className="relative isolate overflow-hidden rounded-2xl border border-border/70 bg-card/50 p-12 text-center backdrop-blur-sm">
+        <Aurora className="-z-10" intensity="subtle" />
+        <span className="mx-auto flex size-12 items-center justify-center rounded-xl border border-primary/25 bg-primary/10 text-primary shadow-[var(--glow-soft)]">
+          <PhoneCall className="size-5" aria-hidden="true" />
         </span>
         <h2 className="mt-4 text-lg font-semibold tracking-tight">Hand off your first call</h2>
         <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
@@ -54,17 +56,20 @@ export default function TaskList() {
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">Tasks</h1>
+        <div>
+          <p className="telemetry text-primary">Mission deck</p>
+          <h1 className="mt-1.5 text-2xl font-semibold tracking-tight">Tasks</h1>
+        </div>
         <div className="flex gap-1.5">
           {(["all", "active", "done"] as const).map((f) => (
             <button
               key={f}
               onClick={() => setFilter(f)}
               className={cn(
-                "rounded-full border px-3 py-1 text-xs font-medium capitalize transition-colors",
+                "telemetry rounded-full border px-3 py-1.5 capitalize backdrop-blur-sm transition-colors",
                 filter === f
-                  ? "border-foreground bg-foreground text-background"
-                  : "border-border bg-card text-muted-foreground hover:bg-secondary/60",
+                  ? "border-primary/40 bg-primary/15 text-primary shadow-[var(--glow-soft)]"
+                  : "border-border/70 bg-card/50 text-muted-foreground hover:border-primary/30 hover:text-foreground",
               )}
             >
               {f}
@@ -78,15 +83,18 @@ export default function TaskList() {
           <Link
             key={task.taskId}
             to={`/tasks/${task.taskId}`}
-            className="block rounded-xl border border-foreground/20 bg-foreground/[0.03] p-4 shadow-xs transition-colors hover:bg-foreground/[0.05]"
+            className="group relative isolate block overflow-hidden rounded-2xl border border-primary/30 bg-card/50 p-4 shadow-[var(--glow-soft)] backdrop-blur-sm transition-colors hover:border-primary/50"
           >
+            <Aurora className="-z-10" intensity="subtle" />
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <StatusBadge status={task.status} />
                 <p className="mt-2 truncate font-medium tracking-tight">{task.title}</p>
               </div>
-              <span className="flex shrink-0 items-center gap-1 text-sm font-medium">
-                Watch <ArrowRight className="size-4" aria-hidden="true" />
+              <span className="flex shrink-0 items-center gap-1.5 text-sm font-medium text-primary">
+                <SignalBars className="text-primary [height:0.7rem]" />
+                Watch
+                <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
               </span>
             </div>
           </Link>
@@ -96,12 +104,12 @@ export default function TaskList() {
           <Link
             key={task.taskId}
             to={`/tasks/${task.taskId}`}
-            className="block rounded-xl border border-border bg-card p-4 shadow-xs transition-colors hover:border-foreground/20"
+            className="block rounded-2xl border border-border/70 bg-card/50 p-4 backdrop-blur-sm transition-colors hover:border-primary/30"
           >
             <div className="flex items-center justify-between gap-4">
               <div className="min-w-0">
                 <p className="truncate font-medium tracking-tight">{task.title}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">
+                <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
                   {new Date(task.createdAt).toLocaleString()}
                 </p>
               </div>
@@ -111,7 +119,7 @@ export default function TaskList() {
         ))}
 
         {rows.length === 0 && pinned.length === 0 && (
-          <p className="rounded-xl border border-dashed border-border bg-card p-6 text-center text-sm text-muted-foreground">
+          <p className="rounded-2xl border border-dashed border-border/70 bg-card/40 p-6 text-center text-sm text-muted-foreground backdrop-blur-sm">
             Nothing {filter === "done" ? "completed" : "active"} yet.
           </p>
         )}

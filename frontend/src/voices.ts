@@ -1,9 +1,8 @@
-// Voices registered on the ElevenLabs agent (must match the agent's
-// supported_voices). The empty id means "use the agent's default voice".
+// Curated voices (must match backend VOICES + the agent config). The empty id
+// means "use the agent's default voice" (Mark for English). Arabic calls always
+// use Sara via the agent's `ar` language preset, regardless of this choice.
 export const VOICES: { id: string; label: string; note: string }[] = [
-  { id: "", label: "Default", note: "Eric — smooth, trustworthy" },
-  { id: "21m00Tcm4TlvDq8ikWAM", label: "Rachel", note: "warm, female" },
-  { id: "pNInz6obpgDQGcFmaJgB", label: "Adam", note: "deep, male" },
-  { id: "ErXwobaYiN019PkySvjV", label: "Antoni", note: "friendly, male" },
-  { id: "EXAVITQu4vr4xnSDxMaL", label: "Bella", note: "soft, female" },
+  { id: "", label: "Default", note: "Brian — English, natural male" },
+  { id: "gPPH6SLdL8XSX6GNJ40G", label: "Brian", note: "English, natural male" },
+  { id: "AVxixRiQaPENWadYo6VD", label: "Sara", note: "Saudi Arabic, female" },
 ];

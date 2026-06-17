@@ -11,8 +11,8 @@ export async function handler(
   event: APIGatewayProxyEventV2WithJWTAuthorizer,
 ): Promise<APIGatewayProxyResultV2> {
   try {
-    const { userId, email } = getIdentity(event);
-    const account = await getOrCreateAccount(userId, email);
+    const { userId, email, name } = getIdentity(event);
+    const account = await getOrCreateAccount(userId, email, name);
     const secondsLeft = account.comped
       ? null
       : Math.max(0, (account.secondsQuota ?? 0) - (account.secondsUsed ?? 0));

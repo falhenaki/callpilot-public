@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { CalendarClock, CreditCard, ListChecks, Plus, User } from "lucide-react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useAccount } from "./account/AccountContext";
@@ -6,8 +7,13 @@ import type { Account } from "./types";
 import { Logomark } from "@/components/Logomark";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { Footer } from "@/components/Footer";
 import Billing from "./pages/Billing";
+import Blog from "./pages/Blog";
+import BlogPost from "./pages/BlogPost";
+import Company from "./pages/Company";
 import Landing from "./pages/Landing";
+import Legal from "./pages/Legal";
 import Login from "./pages/Login";
 import NewTask from "./pages/NewTask";
 import Pricing from "./pages/Pricing";
@@ -48,24 +54,35 @@ export default function App() {
     );
   }
 
-  // Logged-out: marketing/auth pages with a top header.
+  // Logged-out: marketing/auth pages with a floating top header + global footer.
+  // Landing is full-bleed; everything else gets a centered container.
   return (
-    <div className="min-h-screen">
+    <div className="flex min-h-screen flex-col">
       <Header />
-      <main className="mx-auto max-w-5xl px-4 py-8">
+      <div className="flex-1">
         <Routes>
           <Route path="/" element={<Landing />} />
           {/* Anonymous visitors can build a call end-to-end; registration is
               requested implicitly at the "place the call" step. */}
-          <Route path="/new" element={<NewTask />} />
-          <Route path="/pricing" element={<Pricing />} />
-          <Route path="/login" element={<Login />} />
-          <Route path="/signup" element={<Signup />} />
+          <Route path="/new" element={<Padded><NewTask /></Padded>} />
+          <Route path="/pricing" element={<Padded><Pricing /></Padded>} />
+          <Route path="/blog" element={<Padded><Blog /></Padded>} />
+          <Route path="/blog/:slug" element={<Padded><BlogPost /></Padded>} />
+          <Route path="/company" element={<Padded><Company /></Padded>} />
+          <Route path="/privacy" element={<Padded><Legal kind="privacy" /></Padded>} />
+          <Route path="/terms" element={<Padded><Legal kind="terms" /></Padded>} />
+          <Route path="/login" element={<Padded><Login /></Padded>} />
+          <Route path="/signup" element={<Padded><Signup /></Padded>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-      </main>
+      </div>
+      <Footer />
     </div>
   );
+}
+
+function Padded({ children }: { children: ReactNode }) {
+  return <main className="mx-auto max-w-5xl px-4 pb-16 pt-24">{children}</main>;
 }
 
 const NAV = [
@@ -77,24 +94,25 @@ const NAV = [
 
 function Logo() {
   return (
-    <Link to="/" className="flex items-center gap-2 text-lg font-semibold tracking-tight">
-      <span className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
-        <Logomark className="size-4" />
+    <Link to="/" className="group flex items-center gap-2.5 text-lg font-semibold tracking-tight">
+      <span className="flex size-8 items-center justify-center rounded-xl border border-primary/30 bg-primary/15 text-primary shadow-[var(--glow-soft)] transition-transform group-hover:scale-105">
+        <Logomark className="size-4.5" />
       </span>
-      CallPilot
+      <span className="font-display">CallPilot</span>
     </Link>
   );
 }
 
 function Sidebar() {
-  const { email, signOut } = useAuth();
+  const { email, name, signOut } = useAuth();
   const { account } = useAccount();
   const { pathname } = useLocation();
+  const displayName = account?.name || name || null;
 
   return (
-    <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-border bg-card p-4 md:flex">
+    <aside className="glass sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-sidebar-border p-4 md:flex">
       <Logo />
-      <Button asChild className="mt-5 w-full">
+      <Button asChild className="mt-6 w-full">
         <Link to="/new">
           <Plus className="size-4" aria-hidden="true" />
           New task
@@ -109,13 +127,16 @@ function Sidebar() {
               key={to}
               to={to}
               className={cn(
-                "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors",
+                "relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors",
                 active
-                  ? "bg-secondary font-medium text-foreground"
-                  : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
+                  ? "bg-primary/10 font-medium text-foreground"
+                  : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground",
               )}
             >
-              <Icon className="size-4" aria-hidden="true" />
+              {active && (
+                <span className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-primary shadow-[var(--glow-signal)]" />
+              )}
+              <Icon className={cn("size-4", active && "text-primary")} aria-hidden="true" />
               {label}
             </Link>
           );
@@ -124,10 +145,21 @@ function Sidebar() {
 
       <div className="mt-auto space-y-3">
         <MinutesMeter account={account} />
+        {(displayName || email) && (
+          <Link
+            to="/profile"
+            className="block rounded-lg px-2.5 py-1.5 transition-colors hover:bg-secondary/50"
+            title={email ?? undefined}
+          >
+            {displayName && (
+              <span className="block truncate text-sm font-medium text-foreground">{displayName}</span>
+            )}
+            <span className="block truncate text-xs text-muted-foreground">{email}</span>
+          </Link>
+        )}
         <button
           onClick={signOut}
-          title={email ?? undefined}
-          className="w-full rounded-lg px-2.5 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
+          className="w-full rounded-lg px-2.5 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
         >
           Sign out
         </button>
@@ -141,7 +173,7 @@ function MinutesMeter({ account }: { account: Account | null }) {
   if (account.comped) {
     return (
       <div className="rounded-lg border border-border bg-secondary/40 p-3">
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Minutes</p>
+        <p className="telemetry text-muted-foreground">Minutes</p>
         <p className="mt-1 text-sm font-medium">Unlimited</p>
       </div>
     );
@@ -154,9 +186,9 @@ function MinutesMeter({ account }: { account: Account | null }) {
     return (
       <Link
         to="/billing"
-        className="block rounded-lg border border-dashed border-border bg-card p-3 transition-colors hover:border-foreground/30"
+        className="block rounded-lg border border-dashed border-border bg-card p-3 transition-colors hover:border-primary/40"
       >
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">No minutes yet</p>
+        <p className="telemetry text-muted-foreground">No minutes yet</p>
         <p className="mt-1 text-sm font-medium underline-offset-2">Start your free trial →</p>
       </Link>
     );
@@ -166,10 +198,10 @@ function MinutesMeter({ account }: { account: Account | null }) {
   const low = leftMin <= Math.max(1, Math.round(quotaMin * 0.25));
   return (
     <Link to="/billing" className="block rounded-lg border border-border bg-card p-3 transition-colors hover:bg-secondary/40">
-      <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Minutes left</p>
+      <p className="telemetry text-muted-foreground">Minutes left</p>
       <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
         <div
-          className={cn("h-full rounded-full", low ? "bg-destructive" : "bg-primary")}
+          className={cn("h-full rounded-full", low ? "bg-destructive" : "bg-primary shadow-[var(--glow-signal)]")}
           style={{ width: `${pctLeft}%` }}
         />
       </div>
@@ -184,7 +216,7 @@ function MinutesMeter({ account }: { account: Account | null }) {
 function MobileBar() {
   const { signOut } = useAuth();
   return (
-    <header className="sticky top-0 z-40 flex items-center justify-between border-b border-border bg-background/80 px-4 py-3 backdrop-blur-md md:hidden">
+    <header className="glass sticky top-0 z-40 flex items-center justify-between border-b border-border px-4 py-3 md:hidden">
       <Logo />
       <div className="flex items-center gap-3">
         <Button asChild size="sm">
@@ -204,14 +236,20 @@ function MobileBar() {
 function Header() {
   const navLink = "text-sm text-muted-foreground transition-colors hover:text-foreground";
   return (
-    <header className="sticky top-0 z-40 border-b border-border bg-background/80 backdrop-blur-md">
-      <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3.5">
+    <header className="fixed inset-x-0 top-0 z-50 border-b border-border/60 bg-background/40 backdrop-blur-xl">
+      <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3.5">
         <Logo />
-        <nav className="flex items-center gap-5">
+        <nav className="flex items-center gap-4 sm:gap-6">
+          <Link to="/company" className={cn(navLink, "hidden sm:inline")}>
+            Company
+          </Link>
+          <Link to="/blog" className={cn(navLink, "hidden sm:inline")}>
+            Blog
+          </Link>
           <Link to="/pricing" className={navLink}>
             Pricing
           </Link>
-          <Link to="/login" className={navLink}>
+          <Link to="/login" className={cn(navLink, "hidden sm:inline")}>
             Log in
           </Link>
           <Button asChild size="sm">

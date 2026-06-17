@@ -15,10 +15,10 @@ const STYLES: Record<TaskStatus | CallStatus, { label: string; kind: Kind }> = {
 };
 
 const KIND_CLS: Record<Kind, string> = {
-  active: "border-foreground/20 bg-foreground/[0.04] text-foreground",
-  done: "border-border bg-secondary text-foreground",
+  active: "border-primary/30 bg-primary/10 text-primary",
+  done: "border-primary/25 bg-primary/[0.07] text-primary",
   fail: "border-destructive/30 bg-destructive/10 text-destructive",
-  idle: "border-border bg-secondary text-muted-foreground",
+  idle: "border-border/70 bg-secondary/40 text-muted-foreground",
 };
 
 export default function StatusBadge({
@@ -32,12 +32,12 @@ export default function StatusBadge({
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium",
+        "telemetry inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 !tracking-[0.12em] backdrop-blur-sm",
         KIND_CLS[style.kind],
       )}
     >
       {style.kind === "active" && (
-        <span className="size-1.5 animate-pulse rounded-full bg-current motion-reduce:animate-none" />
+        <span className="size-1.5 rounded-full bg-current shadow-[var(--glow-signal)] animate-signal-pulse motion-reduce:animate-none" />
       )}
       {style.kind === "done" && <Check className="size-3" aria-hidden="true" />}
       {style.kind === "fail" && <X className="size-3" aria-hidden="true" />}

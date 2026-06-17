@@ -24,6 +24,17 @@ export interface CallPlan {
   firstMessage: string;
 }
 
+/**
+ * Optional persona/style toggles a user can turn on for a task. Most shape the
+ * agent's TONE only; the hard limits always hold regardless of which are set.
+ *
+ * `disclose` is special: it forces the agent to reveal it's an AI. It is a
+ * compliance toggle that the BACKEND auto-enables (and a client cannot strip)
+ * whenever a destination number is in the EU/EEA — see isEuRegulatedNumber.
+ */
+export const CALL_STYLE_TOGGLES = ["witty", "flirty", "persistent", "improvise", "disclose"] as const;
+export type CallStyleToggle = (typeof CALL_STYLE_TOGGLES)[number];
+
 export interface Task {
   taskId: string;
   userId: string;
@@ -37,6 +48,8 @@ export interface Task {
   language?: string;
   /** Free-text knowledge/context the agent should have on the call. */
   context?: string;
+  /** Optional persona/style toggles that shape the agent's tone. */
+  style?: CallStyleToggle[];
   /** User-set spend cap for this task, in seconds. Calls stop once it's used. */
   budgetSecs?: number;
   /** Set if this task was spawned by a schedule. */

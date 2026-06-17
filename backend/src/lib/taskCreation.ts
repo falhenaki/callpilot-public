@@ -3,7 +3,8 @@ import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { getOrCreateAccount, maxBusinessesPerTask, secondsRemaining } from "./accounts";
 import { putCall, putTask } from "./ddb";
 import { isValidLanguage, isValidVoiceId } from "./elevenlabs";
-import type { Business, Call, Task } from "./types";
+import { isEuRegulatedNumber } from "./compliance";
+import { CALL_STYLE_TOGGLES, type Business, type Call, type CallStyleToggle, type Task } from "./types";
 
 const lambda = new LambdaClient({});
 const MIN_SECONDS = 60;
@@ -15,11 +16,14 @@ export class FeatureError extends Error {}
 export interface CreateTaskInput {
   userId: string;
   email: string;
+  /** Display name from the Cognito sign-up attribute; seeds the account profile. */
+  name?: string;
   description: string;
   businesses: Business[];
   voiceId?: string;
   language?: string;
   context?: string;
+  style?: CallStyleToggle[];
   /** User-set spend cap for this task, in seconds. */
   budgetSecs?: number;
   scheduleId?: string;
@@ -32,7 +36,7 @@ export interface CreateTaskInput {
  * QuotaError if the account is out of minutes.
  */
 export async function createAndPlanTask(input: CreateTaskInput): Promise<Task> {
-  const account = await getOrCreateAccount(input.userId, input.email);
+  const account = await getOrCreateAccount(input.userId, input.email, input.name);
   // No plan, no calls — the 2 free trial calls are unlocked by registering for a
   // plan (Starter checkout puts the card on file and starts the free trial), not
   // before. A brand-new account is tier "none" until it has been through checkout.
@@ -55,6 +59,18 @@ export async function createAndPlanTask(input: CreateTaskInput): Promise<Task> {
 
   const voiceId = input.voiceId && isValidVoiceId(input.voiceId) ? input.voiceId : undefined;
   const language = input.language && isValidLanguage(input.language) ? input.language : "en";
+  // Keep only recognized toggles, de-duplicated.
+  const styleSet = new Set(
+    (input.style ?? []).filter((s): s is CallStyleToggle => CALL_STYLE_TOGGLES.includes(s)),
+  );
+  // Compliance (enforced server-side, regardless of what the client sent): the
+  // EU AI Act requires AI disclosure on calls to EU/EEA numbers. If any
+  // destination is EU/EEA, force the `disclose` toggle on — a client cannot
+  // strip it by omitting it from the request.
+  if (input.businesses.some((b) => isEuRegulatedNumber(b.phoneNumber))) {
+    styleSet.add("disclose");
+  }
+  const style = styleSet.size ? [...styleSet] : undefined;
 
   const now = new Date().toISOString();
   const task: Task = {
@@ -66,6 +82,7 @@ export async function createAndPlanTask(input: CreateTaskInput): Promise<Task> {
     ...(voiceId ? { voiceId } : {}),
     language,
     ...(input.context ? { context: input.context } : {}),
+    ...(style?.length ? { style } : {}),
     ...(input.budgetSecs ? { budgetSecs: input.budgetSecs } : {}),
     ...(input.scheduleId ? { scheduleId: input.scheduleId } : {}),
     ...(input.previousCallsContext ? { previousCallsContext: input.previousCallsContext } : {}),

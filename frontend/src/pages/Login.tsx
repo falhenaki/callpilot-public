@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import { Aurora } from "@/components/Aurora";
 import { Button } from "@/components/ui/button";
 
 export default function Login() {
@@ -26,34 +27,35 @@ export default function Login() {
 
   return (
     <div className="mx-auto max-w-sm py-8">
-      <h1 className="text-2xl font-semibold tracking-tight">Welcome back</h1>
-      <p className="mt-1 text-sm text-muted-foreground">Pick up right where you left off.</p>
+      <div className="relative isolate overflow-hidden rounded-2xl border border-border/70 bg-card/50 p-7 shadow-xl backdrop-blur-sm">
+        <Aurora className="-z-10" intensity="subtle" />
+        <p className="telemetry text-primary">Mission control</p>
+        <h1 className="mt-2 text-3xl font-bold tracking-tight">Welcome back</h1>
+        <p className="mt-1.5 text-sm text-muted-foreground">Pick up right where you left off.</p>
 
-      <form
-        onSubmit={submit}
-        className="mt-6 space-y-4 rounded-xl border border-border bg-card p-6 shadow-xs"
-      >
-        <Field label="Email" type="email" value={email} onChange={setEmail} autoComplete="email" />
-        <Field
-          label="Password"
-          type="password"
-          value={password}
-          onChange={setPassword}
-          autoComplete="current-password"
-        />
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        <Button type="submit" disabled={busy} className="w-full">
-          {busy ? "Signing in…" : "Sign in"}
-        </Button>
-      </form>
+        <form onSubmit={submit} className="mt-7 space-y-4">
+          <Field label="Email" type="email" value={email} onChange={setEmail} autoComplete="email" />
+          <Field
+            label="Password"
+            type="password"
+            value={password}
+            onChange={setPassword}
+            autoComplete="current-password"
+          />
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          <Button type="submit" disabled={busy} className="w-full">
+            {busy ? "Signing in…" : "Sign in"}
+          </Button>
+        </form>
+      </div>
 
-      <p className="mt-4 text-center text-sm text-muted-foreground">
+      <p className="mt-5 text-center text-sm text-muted-foreground">
         New here?{" "}
-        <Link to="/signup" className="font-medium text-foreground underline-offset-4 hover:underline">
+        <Link to="/signup" className="font-medium text-primary underline-offset-4 hover:underline">
           Create an account — 2 calls free
         </Link>
       </p>
@@ -80,7 +82,7 @@ export function Field({
 }) {
   return (
     <label className="block">
-      <span className="text-sm font-medium">{label}</span>
+      <span className="telemetry text-muted-foreground">{label}</span>
       <input
         type={type}
         value={value}
@@ -89,9 +91,9 @@ export function Field({
         onChange={(e) => onChange(e.target.value)}
         required
         spellCheck={type === "email" || type === "password" ? false : undefined}
-        className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
+        className="mt-1.5 w-full rounded-xl border border-border/80 bg-card/60 px-4 py-2.5 text-sm text-foreground outline-none backdrop-blur-sm transition-colors placeholder:text-muted-foreground focus-visible:border-primary/60 focus-visible:ring-[3px] focus-visible:ring-primary/25"
       />
-      {hint && <span className="mt-1 block text-xs text-muted-foreground">{hint}</span>}
+      {hint && <span className="mt-1.5 block text-xs text-muted-foreground">{hint}</span>}
     </label>
   );
 }

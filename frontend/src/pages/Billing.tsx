@@ -52,6 +52,7 @@ export default function Billing() {
           pending.language,
           pending.context,
           pending.budgetMinutes,
+          pending.style,
         );
         await reload();
         navigate(`/tasks/${task.taskId}`);
@@ -111,33 +112,34 @@ export default function Billing() {
   return (
     <div className="mx-auto max-w-5xl space-y-10 py-2">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Plan & billing</h1>
+        <p className="telemetry text-primary">Account</p>
+        <h1 className="mt-2 text-2xl font-semibold tracking-tight">Plan & billing</h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Pick a plan to keep CallPilot handling your calls.
         </p>
       </div>
 
       {resuming && (
-        <div className="rounded-lg border border-foreground/20 bg-secondary/60 p-3 text-sm font-medium">
+        <div className="rounded-xl border border-primary/30 bg-primary/10 p-3 text-sm font-medium text-foreground backdrop-blur-sm">
           Payment confirmed — placing your call…
         </div>
       )}
 
       {params.get("status") === "cancelled" && (
-        <div className="rounded-lg border border-border bg-secondary/50 p-3 text-sm text-muted-foreground">
+        <div className="rounded-xl border border-border/70 bg-card/50 p-3 text-sm text-muted-foreground backdrop-blur-sm">
           Checkout cancelled — no changes were made.
         </div>
       )}
 
       {/* Usage meter — loss aversion: show what's being consumed / what's left */}
       {account && (
-        <section className="rounded-xl border border-border bg-card p-5 shadow-xs">
+        <section className="rounded-2xl border border-border/70 bg-card/50 p-5 backdrop-blur-sm">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <p className="text-xs uppercase tracking-wider text-muted-foreground">
+              <p className="telemetry text-muted-foreground">
                 {onTrial ? "Free trial" : "Current plan"}
               </p>
-              <p className="text-lg font-semibold tracking-tight">
+              <p className="mt-1 text-lg font-semibold tracking-tight">
                 {onTrial ? "2 free calls" : TIER_LABELS[account.tier]}
               </p>
             </div>
@@ -150,13 +152,16 @@ export default function Billing() {
 
           {account.comped ? (
             <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
-              <Sparkles className="size-4" aria-hidden="true" /> Unlimited minutes.
+              <Sparkles className="size-4 text-primary" aria-hidden="true" /> Unlimited minutes.
             </p>
           ) : (
             <div className="mt-4">
-              <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-secondary/60">
                 <div
-                  className={cn("h-full rounded-full transition-all", low ? "bg-destructive" : "bg-foreground")}
+                  className={cn(
+                    "h-full rounded-full transition-all",
+                    low ? "bg-destructive" : "bg-primary shadow-[var(--glow-signal)]",
+                  )}
                   style={{ width: `${pct}%` }}
                 />
               </div>
@@ -165,7 +170,7 @@ export default function Billing() {
                   <Clock className="size-3.5" aria-hidden="true" />
                   {usedMin} of {quotaMin} min used{onTrial ? " (free)" : " this period"}
                 </span>
-                <span className={cn("font-medium tabular-nums", low ? "text-destructive" : "text-foreground")}>
+                <span className={cn("font-mono font-medium tabular-nums", low ? "text-destructive" : "text-primary")}>
                   {remainingMin} min left
                 </span>
               </div>
@@ -196,19 +201,20 @@ export default function Billing() {
 
       <section>
         <div className="mb-5 flex flex-col gap-1">
+          <p className="telemetry text-primary">Plans</p>
           <h2 className="text-lg font-semibold tracking-tight">
             {subscribed ? "Change your plan" : "Choose your plan"}
           </h2>
           {/* Risk reversal — lowers friction at the moment of commitment */}
           <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
             <span className="flex items-center gap-1.5">
-              <ShieldCheck className="size-3.5" aria-hidden="true" /> Cancel anytime — no contract
+              <ShieldCheck className="size-3.5 text-primary" aria-hidden="true" /> Cancel anytime — no contract
             </span>
             <span className="flex items-center gap-1.5">
-              <Check className="size-3.5" aria-hidden="true" /> Switch or downgrade whenever
+              <Check className="size-3.5 text-primary" aria-hidden="true" /> Switch or downgrade whenever
             </span>
             <span className="flex items-center gap-1.5">
-              <Check className="size-3.5" aria-hidden="true" /> Negotiation included on every plan
+              <Check className="size-3.5 text-primary" aria-hidden="true" /> Negotiation included on every plan
             </span>
           </p>
         </div>
@@ -225,7 +231,7 @@ export default function Billing() {
               aria-label="Promo or access code"
               placeholder="Promo / access code"
               autoComplete="off"
-              className="flex-1 rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30"
+              className="flex-1 rounded-lg border border-border/80 bg-card/60 px-3 py-2 text-sm outline-none backdrop-blur-sm transition-colors placeholder:text-muted-foreground focus-visible:border-primary/60 focus-visible:ring-[3px] focus-visible:ring-primary/25"
             />
             <Button type="submit" variant="secondary">
               Apply

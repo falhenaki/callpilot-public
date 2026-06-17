@@ -5,7 +5,7 @@ import type {
 import { getIdentity, UnauthorizedError } from "../lib/auth";
 import { badRequest, json, parseBody, paymentRequired, serverError, unauthorized } from "../lib/http";
 import { createAndPlanTask, FeatureError, QuotaError } from "../lib/taskCreation";
-import type { Business } from "../lib/types";
+import type { Business, CallStyleToggle } from "../lib/types";
 
 interface CreateTaskRequest {
   description?: string;
@@ -14,6 +14,7 @@ interface CreateTaskRequest {
   language?: string;
   context?: string;
   budgetMinutes?: number;
+  style?: CallStyleToggle[];
 }
 
 const PHONE_RE = /^\+[1-9]\d{6,14}$/; // E.164
@@ -45,11 +46,13 @@ export async function handler(
       const task = await createAndPlanTask({
         userId: identity.userId,
         email: identity.email,
+        name: identity.name,
         description: body.description!.trim(),
         businesses: normalizeBusinesses(body.businesses!),
         voiceId: body.voiceId,
         language: body.language,
         context: body.context?.trim() || undefined,
+        style: body.style,
         budgetSecs:
           typeof body.budgetMinutes === "number" && body.budgetMinutes > 0
             ? Math.round(body.budgetMinutes * 60)

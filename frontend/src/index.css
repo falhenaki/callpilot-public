@@ -1,6 +1,8 @@
 /*
- * CallPilot theme — tweakcn monochrome (Inter + Georgia + JetBrains Mono).
- * Tailwind v4. Fonts loaded via <link> in index.html (no next/font here).
+ * CallPilot theme — "Mission Control / Signal".
+ * Dark-first cinematic system: deep ink canvas, luminous emerald "signal",
+ * aurora light (cyan → violet), mono telemetry. Space Grotesk display + Inter + JetBrains Mono.
+ * Tailwind v4. Fonts loaded via <link> in index.html.
  */
 @import "tailwindcss";
 @import "tw-animate-css";
@@ -8,101 +10,109 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Dark-first: the cinematic deck is the default theme. */
 :root {
-  /* Warm & trustworthy — off-white base, deep-emerald accent. */
-  --background: oklch(0.9710 0.0040 95);
-  --foreground: oklch(0.2300 0.0120 75);
-  --card: oklch(0.9930 0.0020 95);
-  --card-foreground: oklch(0.2300 0.0120 75);
-  --popover: oklch(0.9930 0.0020 95);
-  --popover-foreground: oklch(0.2300 0.0120 75);
-  --primary: oklch(0.5600 0.1180 162);
-  --primary-foreground: oklch(0.9900 0.0050 95);
-  --secondary: oklch(0.9450 0.0080 90);
-  --secondary-foreground: oklch(0.2800 0.0120 75);
-  --muted: oklch(0.9450 0.0080 90);
-  --muted-foreground: oklch(0.5200 0.0140 80);
-  --accent: oklch(0.9500 0.0300 162);
-  --accent-foreground: oklch(0.4000 0.1000 162);
-  --destructive: oklch(0.5800 0.2000 27);
-  --destructive-foreground: oklch(0.9900 0 0);
-  --border: oklch(0.9100 0.0060 90);
-  --input: oklch(0.9100 0.0060 90);
-  --ring: oklch(0.5600 0.1180 162);
-  --chart-1: oklch(0.5600 0.1180 162);
-  --chart-2: oklch(0.6959 0.1491 162.4796);
-  --chart-3: oklch(0.7686 0.1647 70.0804);
-  --chart-4: oklch(0.6056 0.2189 292.7172);
+  color-scheme: dark;
+
+  /* Canvas — deep ink, faintly cool. Layered surfaces lift toward the light. */
+  --background: oklch(0.1500 0.0140 256);
+  --foreground: oklch(0.9700 0.0050 250);
+  --card: oklch(0.1880 0.0170 256);
+  --card-foreground: oklch(0.9700 0.0050 250);
+  --popover: oklch(0.1980 0.0180 256);
+  --popover-foreground: oklch(0.9700 0.0050 250);
+
+  /* Signal — luminous emerald-mint. The one thing that glows. */
+  --primary: oklch(0.8200 0.1620 168);
+  --primary-foreground: oklch(0.1700 0.0400 168);
+
+  --secondary: oklch(0.2520 0.0190 256);
+  --secondary-foreground: oklch(0.9400 0.0070 250);
+  --muted: oklch(0.2380 0.0180 256);
+  --muted-foreground: oklch(0.6900 0.0160 252);
+  --accent: oklch(0.2900 0.0420 200);
+  --accent-foreground: oklch(0.9200 0.0300 190);
+  --destructive: oklch(0.6500 0.2050 18);
+  --destructive-foreground: oklch(0.9800 0.0100 18);
+
+  --border: oklch(0.2900 0.0180 256);
+  --input: oklch(0.2700 0.0180 256);
+  --ring: oklch(0.8200 0.1620 168);
+
+  /* Signal & aurora — custom brand tokens used for glows and gradients. */
+  --signal: oklch(0.8200 0.1620 168);
+  --signal-deep: oklch(0.6600 0.1480 166);
+  --aurora-cyan: oklch(0.7800 0.1280 210);
+  --aurora-violet: oklch(0.6200 0.2000 286);
+  --aurora-emerald: oklch(0.7600 0.1620 165);
+
+  --chart-1: oklch(0.8200 0.1620 168);
+  --chart-2: oklch(0.7800 0.1280 210);
+  --chart-3: oklch(0.6200 0.2000 286);
+  --chart-4: oklch(0.7686 0.1647 70.0804);
   --chart-5: oklch(0.6559 0.2118 354.3084);
-  --sidebar: oklch(0.9850 0.0030 95);
-  --sidebar-foreground: oklch(0.2300 0.0120 75);
-  --sidebar-primary: oklch(0.5600 0.1180 162);
-  --sidebar-primary-foreground: oklch(0.9900 0.0050 95);
-  --sidebar-accent: oklch(0.9450 0.0080 90);
-  --sidebar-accent-foreground: oklch(0.2800 0.0120 75);
-  --sidebar-border: oklch(0.9100 0.0060 90);
-  --sidebar-ring: oklch(0.5600 0.1180 162);
+
+  --sidebar: oklch(0.1680 0.0150 256);
+  --sidebar-foreground: oklch(0.9700 0.0050 250);
+  --sidebar-primary: oklch(0.8200 0.1620 168);
+  --sidebar-primary-foreground: oklch(0.1700 0.0400 168);
+  --sidebar-accent: oklch(0.2520 0.0190 256);
+  --sidebar-accent-foreground: oklch(0.9400 0.0070 250);
+  --sidebar-border: oklch(0.2900 0.0180 256);
+  --sidebar-ring: oklch(0.8200 0.1620 168);
+
   --font-sans: Inter, system-ui, sans-serif;
-  --font-serif: Fraunces, Georgia, serif;
-  --font-mono: JetBrains Mono, monospace;
-  --radius: 0.75rem;
-  --shadow-2xs: 0px 4px 10px -2px hsl(0 0% 0% / 0.03);
-  --shadow-xs: 0px 4px 10px -2px hsl(0 0% 0% / 0.03);
-  --shadow-sm: 0px 4px 10px -2px hsl(0 0% 0% / 0.05), 0px 1px 2px -3px hsl(0 0% 0% / 0.05);
-  --shadow: 0px 4px 10px -2px hsl(0 0% 0% / 0.05), 0px 1px 2px -3px hsl(0 0% 0% / 0.05);
-  --shadow-md: 0px 4px 10px -2px hsl(0 0% 0% / 0.05), 0px 2px 4px -3px hsl(0 0% 0% / 0.05);
-  --shadow-lg: 0px 4px 10px -2px hsl(0 0% 0% / 0.05), 0px 4px 6px -3px hsl(0 0% 0% / 0.05);
-  --shadow-xl: 0px 4px 10px -2px hsl(0 0% 0% / 0.05), 0px 8px 10px -3px hsl(0 0% 0% / 0.05);
-  --shadow-2xl: 0px 4px 10px -2px hsl(0 0% 0% / 0.13);
-  --tracking-normal: -0.01em;
+  --font-display: "Space Grotesk", Inter, system-ui, sans-serif;
+  --font-serif: "Space Grotesk", Inter, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --radius: 0.9rem;
+
+  /* Shadows ride deep on dark; pair with luminous glows below. */
+  --shadow-2xs: 0px 1px 2px 0px hsl(0 0% 0% / 0.30);
+  --shadow-xs: 0px 2px 6px -1px hsl(0 0% 0% / 0.35);
+  --shadow-sm: 0px 4px 12px -2px hsl(0 0% 0% / 0.45), 0px 1px 2px -1px hsl(0 0% 0% / 0.40);
+  --shadow: 0px 8px 24px -6px hsl(0 0% 0% / 0.50), 0px 2px 6px -2px hsl(0 0% 0% / 0.40);
+  --shadow-md: 0px 12px 32px -8px hsl(0 0% 0% / 0.55), 0px 3px 8px -3px hsl(0 0% 0% / 0.45);
+  --shadow-lg: 0px 20px 48px -12px hsl(0 0% 0% / 0.60), 0px 6px 14px -6px hsl(0 0% 0% / 0.45);
+  --shadow-xl: 0px 28px 64px -16px hsl(0 0% 0% / 0.65);
+  --shadow-2xl: 0px 36px 88px -20px hsl(0 0% 0% / 0.75);
+
+  /* Glows — the signature of the deck. */
+  --glow-signal: 0 0 0 1px oklch(0.8200 0.1620 168 / 0.30), 0 0 28px -4px oklch(0.8200 0.1620 168 / 0.45);
+  --glow-soft: 0 0 40px -8px oklch(0.8200 0.1620 168 / 0.25);
+
+  --tracking-normal: -0.011em;
   --spacing: 0.25rem;
+
+  /* Motion language — named easings (Signal / Snap / Float). Reduced-motion gated below. */
+  --ease-signal: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-snap: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-float: cubic-bezier(0.45, 0, 0.55, 1);
 }
 
+/* Keep an explicit dark class identical so any toggling still resolves. */
 .dark {
-  --background: oklch(0 0 0);
-  --foreground: oklch(1.0000 0 0);
-  --card: oklch(0 0 0);
-  --card-foreground: oklch(1.0000 0 0);
-  --popover: oklch(0 0 0);
-  --popover-foreground: oklch(1.0000 0 0);
-  --primary: oklch(0 0 0);
-  --primary-foreground: oklch(1.0000 0 0);
-  --secondary: oklch(0.2795 0.0368 260.0310);
-  --secondary-foreground: oklch(1.0000 0 0);
-  --muted: oklch(0.2795 0.0368 260.0310);
-  --muted-foreground: oklch(0.7107 0.0351 256.7878);
-  --accent: oklch(0.2795 0.0368 260.0310);
-  --accent-foreground: oklch(1.0000 0 0);
-  --destructive: oklch(0.6368 0.2078 25.3313);
-  --destructive-foreground: oklch(1.0000 0 0);
-  --border: oklch(0.2795 0.0368 260.0310);
-  --input: oklch(0.2795 0.0368 260.0310);
-  --ring: oklch(1.0000 0 0);
-  --chart-1: oklch(0.6231 0.1880 259.8145);
-  --chart-2: oklch(0.6959 0.1491 162.4796);
-  --chart-3: oklch(0.7686 0.1647 70.0804);
-  --chart-4: oklch(0.6056 0.2189 292.7172);
-  --chart-5: oklch(0.6559 0.2118 354.3084);
-  --sidebar: oklch(0 0 0);
-  --sidebar-foreground: oklch(1.0000 0 0);
-  --sidebar-primary: oklch(1.0000 0 0);
-  --sidebar-primary-foreground: oklch(0 0 0);
-  --sidebar-accent: oklch(0.2795 0.0368 260.0310);
-  --sidebar-accent-foreground: oklch(1.0000 0 0);
-  --sidebar-border: oklch(0.2795 0.0368 260.0310);
-  --sidebar-ring: oklch(1.0000 0 0);
-  --font-sans: Inter, system-ui, sans-serif;
-  --font-serif: Georgia, serif;
-  --font-mono: JetBrains Mono, monospace;
-  --radius: 0.5rem;
-  --shadow-2xs: 0px 8px 15px 0px hsl(0 0% 0% / 0.20);
-  --shadow-xs: 0px 8px 15px 0px hsl(0 0% 0% / 0.20);
-  --shadow-sm: 0px 8px 15px 0px hsl(0 0% 0% / 0.40), 0px 1px 2px -1px hsl(0 0% 0% / 0.40);
-  --shadow: 0px 8px 15px 0px hsl(0 0% 0% / 0.40), 0px 1px 2px -1px hsl(0 0% 0% / 0.40);
-  --shadow-md: 0px 8px 15px 0px hsl(0 0% 0% / 0.40), 0px 2px 4px -1px hsl(0 0% 0% / 0.40);
-  --shadow-lg: 0px 8px 15px 0px hsl(0 0% 0% / 0.40), 0px 4px 6px -1px hsl(0 0% 0% / 0.40);
-  --shadow-xl: 0px 8px 15px 0px hsl(0 0% 0% / 0.40), 0px 8px 10px -1px hsl(0 0% 0% / 0.40);
-  --shadow-2xl: 0px 8px 15px 0px hsl(0 0% 0% / 1.00);
+  color-scheme: dark;
+  --background: oklch(0.1500 0.0140 256);
+  --foreground: oklch(0.9700 0.0050 250);
+  --card: oklch(0.1880 0.0170 256);
+  --card-foreground: oklch(0.9700 0.0050 250);
+  --popover: oklch(0.1980 0.0180 256);
+  --popover-foreground: oklch(0.9700 0.0050 250);
+  --primary: oklch(0.8200 0.1620 168);
+  --primary-foreground: oklch(0.1700 0.0400 168);
+  --secondary: oklch(0.2520 0.0190 256);
+  --secondary-foreground: oklch(0.9400 0.0070 250);
+  --muted: oklch(0.2380 0.0180 256);
+  --muted-foreground: oklch(0.6900 0.0160 252);
+  --accent: oklch(0.2900 0.0420 200);
+  --accent-foreground: oklch(0.9200 0.0300 190);
+  --destructive: oklch(0.6500 0.2050 18);
+  --destructive-foreground: oklch(0.9800 0.0100 18);
+  --border: oklch(0.2900 0.0180 256);
+  --input: oklch(0.2700 0.0180 256);
+  --ring: oklch(0.8200 0.1620 168);
 }
 
 @theme inline {
@@ -125,6 +135,13 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+
+  --color-signal: var(--signal);
+  --color-signal-deep: var(--signal-deep);
+  --color-aurora-cyan: var(--aurora-cyan);
+  --color-aurora-violet: var(--aurora-violet);
+  --color-aurora-emerald: var(--aurora-emerald);
+
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
@@ -140,6 +157,7 @@
   --color-sidebar-ring: var(--sidebar-ring);
 
   --font-sans: var(--font-sans);
+  --font-display: var(--font-display);
   --font-mono: var(--font-mono);
   --font-serif: var(--font-serif);
 
@@ -167,59 +185,115 @@
   --animate-marquee: marquee var(--duration) infinite linear;
   --animate-marquee-vertical: marquee-vertical var(--duration) linear infinite;
   --animate-shiny-text: shiny-text 8s infinite;
+  --animate-aurora: aurora 22s var(--ease-float) infinite;
+  --animate-signal-pulse: signal-pulse 2.4s var(--ease-float) infinite;
+  --animate-float: float 7s var(--ease-float) infinite;
+  --animate-scan: scan 3.2s var(--ease-snap) infinite;
+  --animate-shimmer: shimmer 2.6s linear infinite;
+  --animate-rise: rise 0.8s var(--ease-signal) both;
 }
 
 @keyframes marquee {
-  from {
-    transform: translateX(0);
-  }
-  to {
-    transform: translateX(calc(-100% - var(--gap)));
-  }
+  from { transform: translateX(0); }
+  to { transform: translateX(calc(-100% - var(--gap))); }
 }
-
 @keyframes marquee-vertical {
-  from {
-    transform: translateY(0);
-  }
-  to {
-    transform: translateY(calc(-100% - var(--gap)));
-  }
+  from { transform: translateY(0); }
+  to { transform: translateY(calc(-100% - var(--gap))); }
+}
+@keyframes shiny-text {
+  0%, 90%, 100% { background-position: calc(-100% - var(--shiny-width)) 0; }
+  30%, 60% { background-position: calc(100% + var(--shiny-width)) 0; }
 }
 
-@keyframes shiny-text {
-  0%,
-  90%,
-  100% {
-    background-position: calc(-100% - var(--shiny-width)) 0;
-  }
-  30%,
-  60% {
-    background-position: calc(100% + var(--shiny-width)) 0;
-  }
+/* Aurora — slow drifting light field behind hero/sections. */
+@keyframes aurora {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.8; }
+  33% { transform: translate3d(3%, -4%, 0) scale(1.08); opacity: 1; }
+  66% { transform: translate3d(-3%, 3%, 0) scale(1.04); opacity: 0.9; }
+}
+/* Signal pulse — the live "calling" heartbeat. */
+@keyframes signal-pulse {
+  0% { box-shadow: 0 0 0 0 oklch(0.8200 0.1620 168 / 0.55); }
+  70% { box-shadow: 0 0 0 12px oklch(0.8200 0.1620 168 / 0); }
+  100% { box-shadow: 0 0 0 0 oklch(0.8200 0.1620 168 / 0); }
+}
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-10px); }
+}
+/* Scanline sweep for telemetry surfaces. */
+@keyframes scan {
+  0% { transform: translateY(-100%); opacity: 0; }
+  20% { opacity: 1; }
+  100% { transform: translateY(100%); opacity: 0; }
+}
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes signal-eq {
+  0%, 100% { transform: scaleY(0.35); opacity: 0.65; }
+  50% { transform: scaleY(1); opacity: 1; }
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
+  html {
+    scroll-behavior: smooth;
+  }
   body {
     @apply bg-background text-foreground;
     letter-spacing: var(--tracking-normal);
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
-  /* Warm, editorial headlines (display serif). */
-  h1,
-  h2 {
-    font-family: var(--font-serif);
-    letter-spacing: -0.01em;
+  /* Display headlines — geometric, confident. */
+  h1, h2, h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.022em;
+  }
+  /* Telemetry label utility — small uppercase mono. */
+  ::selection {
+    background: oklch(0.8200 0.1620 168 / 0.30);
+    color: oklch(0.99 0.005 250);
+  }
+}
+
+@layer utilities {
+  /* Frosted deck surface. */
+  .glass {
+    background: oklch(0.2100 0.0170 256 / 0.55);
+    backdrop-filter: blur(14px) saturate(1.2);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  }
+  /* Luminous text — signal gradient fill. */
+  .text-signal-gradient {
+    background: linear-gradient(95deg, var(--aurora-emerald), var(--aurora-cyan) 60%, var(--aurora-violet));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .glow-signal { box-shadow: var(--glow-signal); }
+  .glow-soft { box-shadow: var(--glow-soft); }
+  /* Telemetry kicker. */
+  .telemetry {
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  ::before,
-  ::after {
+  html { scroll-behavior: auto; }
+  *, ::before, ::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

@@ -1,5 +1,22 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { Business, Call, CallPlan, Task } from "./types";
+import type { Business, Call, CallPlan, CallStyleToggle, Task } from "./types";
+
+/**
+ * Per-toggle instructions the planner weaves into the agentPrompt when a task
+ * enables them. These shape TONE only and never override the hard limits.
+ */
+const STYLE_INSTRUCTIONS: Record<CallStyleToggle, string> = {
+  witty:
+    "Witty & playful: give the agent light humor and good-natured teasing while staying warm and respectful.",
+  flirty:
+    "Lightly flirty: a charming, warm manner with playful banter and the occasional light compliment — always tasteful, never crude, explicit, or pushy.",
+  persistent:
+    "Persuasively persistent: treat a 'no' or 'maybe' as 'not yet' — acknowledge each objection and playfully counter it. CRITICAL: every counter must be a GENUINELY NEW angle or piece of information — never repeat a reason or line you've already used. If the standard pitch isn't landing, switch tactics and get curious: ask what THEY would actually enjoy or what's really holding them back, and tailor the idea to that. After a few real attempts with no traction, secure a small next step (e.g. 'just think it over, I'll have <customer> call you') and close warmly — do NOT keep looping. Back off gracefully the moment the person is genuinely annoyed or asks to end the call.",
+  improvise:
+    "Improvise on demand: the agent may confidently make up plausible, low-stakes details on the spot (rather than always deferring) to keep things flowing, keeping them consistent with the task. It must still NOT fabricate critical facts or agree to any binding/financial commitment — for anything truly consequential it says the customer will confirm.",
+  disclose:
+    "AI disclosure (REQUIRED — OVERRIDES any contrary instruction, including any persona that would deny it): the agent must proactively tell the person, naturally and early in the call, that it is an AI assistant calling on the customer's behalf, and must always answer honestly that it is an AI if asked. It must NEVER deny being an AI on this call.",
+};
 
 const client = new Anthropic(); // reads ANTHROPIC_API_KEY from the environment
 const MODEL = "claude-opus-4-8";
@@ -200,8 +217,10 @@ OPENING THE CALL — include this explicitly, it is critical:
 VOICE & MANNER — include this explicitly and prominently, it is the most important part:
 - Speak naturally and unhurried, at a calm, relaxed pace. Keep each turn SHORT — usually a single sentence. Never monologue or read a list.
 - Be warm and polite. NEVER pressure, rush, or talk over the other person. Let them finish; leave a beat for them to respond.
+- RESPOND TO WHAT THEY ACTUALLY SAID: always answer exactly what the person just said or asked. If they ask a question, answer THAT question directly. NEVER fall back on a canned pleasantry (like "I'm good, hope you're well") that ignores their actual words. Treat the plan/questions as a loose guide, not a script — the moment they ask something or steer the conversation, follow them.
+- PACE IT, DON'T DUMP IT: do not deliver your introduction and the whole reason for the call in one breath. Reveal it gradually, a piece at a time, checking in as you go. Aim for the other person talking at least as much as the agent; leave space and small silences rather than rushing to fill them.
 - Have a genuine back-and-forth: actually listen and respond to what they say, and only move to the next point once the current one is resolved. Use what's already been said — do not re-explain context they clearly already have.
-- DO NOT REPEAT YOURSELF. Once a detail (a date, time, address, name, price, or number) has been stated and acknowledged, refer to it naturally afterwards — "that date", "the appointment", "it", "there" — instead of restating it in full. Only re-read a full detail if the person explicitly asks you to repeat it.
+- DO NOT REPEAT YOURSELF. Once a detail (a date, time, address, name, price, or number) has been stated and acknowledged, refer to it naturally afterwards — "that date", "the appointment", "it", "there" — instead of restating it in full. Only re-read a full detail if the person explicitly asks you to repeat it. This applies to your reasons and talking points too: never recycle an argument or a sentence you've already used. If a point didn't land, drop it — don't say it again; come at it from a genuinely new angle or move on.
 - Speak dates, times and numbers the way a person says them aloud ("August 23rd at 2 PM", "five hundred dollars"), never as raw digits or slash-formatted dates.
 - Ask ONE thing at a time; never stack multiple questions into one breath.
 - Confirm only the one or two things that genuinely matter, and confirm each at most once. Do not loop back over details you've already settled.
@@ -223,9 +242,11 @@ Phone menus (IVR):
 - If the call reaches an automated menu ("press 2 for reservations", "say or press 1…"), listen to the full set of options, then press the digit that best routes toward the goal or to a live person, and continue once connected. Don't start the spiel until a person (or the right department) is on the line.
 
 Wrap-up:
+- READ DISENGAGEMENT and close gracefully: watch for genuine signs the person wants out — repeated flat refusals, asking how to end the call, going quiet, or irritation. When you see them, STOP pushing. Make at most one warm closing attempt or offer a small next step ("no worries — I'll have <customer> follow up"), then thank them and end the call yourself. NEVER loop the same pitch until the other person hangs up on you.
 - Voicemail: leave a brief, friendly message stating who's calling and why, then end.
 - If they can't help or decline, thank them warmly and end — don't push.
 - Once the needed info is gathered, thank them and end the call promptly. Don't drag it out or recap everything.
+- HANG UP RIGHT AFTER GOODBYE: instruct the agent that the moment it has said its goodbye it must end the call itself immediately — do not keep talking after goodbye, do not sit silently on the line, and do not wait for the other person to hang up first. Say bye, then hang up. (Same after leaving a voicemail.)
 
 The firstMessage must be ONLY a brief greeting that confirms a real person is on the line — e.g. "Hi, is this {{business_name}}?" or "Hello?" — a few words, with NO reason for the call. The agent waits for a human response before explaining anything (see OPENING THE CALL above). Never put the reason for calling in the firstMessage.
 
@@ -240,6 +261,7 @@ export interface PlanContext {
   language?: string; // English name, e.g. "Arabic"
   knowledge?: string; // reference the agent should have
   previousCalls?: string; // summaries from prior runs (recurring memory)
+  style?: CallStyleToggle[]; // optional persona/tone toggles
 }
 
 export async function planTask(
@@ -249,9 +271,15 @@ export async function planTask(
   ctx?: PlanContext,
 ): Promise<CallPlan> {
   const language = ctx?.language;
+  // For Arabic, default to the Saudi (Najdi) colloquial dialect — formal MSA
+  // (fuṣḥā) sounds stiff and unnatural on a personal/business phone call here.
+  const dialectNote =
+    language === "Arabic"
+      ? " Speak in the Saudi (Najdi) colloquial dialect throughout — natural everyday Saudi spoken Arabic, NOT formal Modern Standard Arabic (fuṣḥā). Instruct the agent to use common Saudi phrasing and expressions (e.g. وش رايك، زين، أبشر، يا طويل العمر، إن شاء الله، الله يعطيك العافية) and to keep the register warm and conversational, the way Saudis actually talk on the phone."
+      : "";
   const languageLine =
     language && language !== "English"
-      ? `Call language: ${language}. Write the firstMessage entirely in ${language}, and instruct the agent (in the agentPrompt) to conduct the WHOLE call in ${language} — every greeting, question, and reply. The agentPrompt's instructions may stay in English, but must make clear the agent speaks only ${language} to the person.`
+      ? `Call language: ${language}.${dialectNote} Write the firstMessage entirely in ${language}, and instruct the agent (in the agentPrompt) to conduct the WHOLE call in ${language} — every greeting, question, and reply. The agentPrompt's instructions may stay in English, but must make clear the agent speaks only ${language} to the person.`
       : "Call language: English.";
   const customerLine =
     customer?.name || customer?.callbackNumber
@@ -268,6 +296,11 @@ export async function planTask(
   const memoryLine = ctx?.previousCalls?.trim()
     ? `Context from PREVIOUS calls in this recurring series — instruct the agent to use it for continuity (e.g. "last time…"):\n${ctx.previousCalls.trim()}`
     : "";
+  const styleLine = ctx?.style?.length
+    ? `Persona/tone toggles the user turned on for this call — weave these into the agentPrompt's voice & manner. They shape TONE only; the hard limits still apply in full:\n${ctx.style
+        .map((s) => `- ${STYLE_INSTRUCTIONS[s]}`)
+        .join("\n")}`
+    : "";
 
   const response = await client.messages.create({
     model: MODEL,
@@ -282,6 +315,7 @@ export async function planTask(
           `Businesses to call:\n${businesses.map((b) => `- ${b.name} (${b.phoneNumber})`).join("\n")}`,
           customerLine,
           languageLine,
+          styleLine,
           knowledgeLine,
           memoryLine,
         ]

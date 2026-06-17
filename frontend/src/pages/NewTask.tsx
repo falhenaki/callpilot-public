@@ -5,9 +5,13 @@ import { useAuth } from "../auth/AuthContext";
 import * as cognito from "../auth/cognito";
 import { ApiError, api } from "../api";
 import { savePendingTask, takeDraft } from "../draft";
+import { isEuRegulatedNumber } from "../compliance";
 import { LANGUAGES } from "../languages";
 import { MIN_BILLABLE_MINUTES } from "../plans";
 import { VOICES } from "../voices";
+import { callerForVoice } from "../callers";
+import { Aurora, SignalBars } from "@/components/Aurora";
+import { Button } from "@/components/ui/button";
 import type { IntakeResponse, IntakeTurn } from "../types";
 
 // Static first turn — shown instantly so we don't spend an LLM round-trip just
@@ -24,11 +28,10 @@ const FIRST_TURN: IntakeResponse = {
 const reduceMotion = () =>
   typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
-const REG_INPUT =
-  "w-full rounded-lg border border-input px-3 py-2 text-sm focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/40";
-const REG_BTN =
-  "w-full rounded-lg bg-primary py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50";
+const FOCUS = "focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-primary/25";
+const INPUT =
+  "w-full rounded-xl border border-border/80 bg-card/60 px-3 py-2 text-sm text-foreground backdrop-blur-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-primary/60 focus-visible:ring-[3px] focus-visible:ring-primary/25";
+const REG_INPUT = INPUT;
 
 export default function NewTask() {
   const navigate = useNavigate();
@@ -38,6 +41,7 @@ export default function NewTask() {
   const schedulingAllowed =
     !!account && (account.comped || account.tier === "pro" || account.tier === "scale");
   // Implicit registration, requested only when an anonymous visitor places the call.
+  const [regName, setRegName] = useState("");
   const [regEmail, setRegEmail] = useState("");
   const [regPassword, setRegPassword] = useState("");
   const [regCode, setRegCode] = useState("");
@@ -163,6 +167,11 @@ export default function NewTask() {
       ? current.task.businesses.slice(0, maxBiz)
       : current.task.businesses;
     const ctx = context.trim() || undefined;
+    // Compliance mirror: EU/EEA destinations require AI disclosure. The backend
+    // enforces this regardless; we send it too so the UX matches what will happen.
+    const style = businesses.some((b) => isEuRegulatedNumber(b.phoneNumber))
+      ? ["disclose"]
+      : undefined;
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     try {
       if (scheduleMode === "now") {
@@ -175,6 +184,7 @@ export default function NewTask() {
             language,
             ctx,
             budgetMinutes,
+            style,
           );
           await reload();
           navigate(`/tasks/${task.taskId}`);
@@ -190,6 +200,7 @@ export default function NewTask() {
               language,
               context: ctx,
               budgetMinutes,
+              style,
             });
             const { url } = await api.checkout("starter");
             window.location.href = url;
@@ -237,9 +248,13 @@ export default function NewTask() {
   const startRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setRegError(null);
+    if (!regName.trim()) {
+      setRegError("Please enter your name");
+      return;
+    }
     setRegBusy(true);
     try {
-      await cognito.signUp(regEmail.trim(), regPassword);
+      await cognito.signUp(regEmail.trim(), regPassword, regName.trim());
       setRegStep("code");
     } catch (err) {
       setRegError(err instanceof Error ? err.message : "Could not create your account");
@@ -289,12 +304,15 @@ export default function NewTask() {
   return (
     <div className="mx-auto grid max-w-5xl gap-6 lg:grid-cols-[1fr_300px] lg:items-start">
       <div className="min-w-0">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold">New task</h1>
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <p className="telemetry text-primary">Call intake</p>
+          <h1 className="mt-1.5 text-2xl font-bold tracking-tight">New task</h1>
+        </div>
         {history.length > 1 && (
           <button
             onClick={startOver}
-            className={`rounded text-xs font-medium text-muted-foreground hover:text-foreground ${FOCUS}`}
+            className={`rounded-lg text-xs font-medium text-muted-foreground transition-colors hover:text-foreground ${FOCUS}`}
           >
             ↺ Start over
           </button>
@@ -305,8 +323,9 @@ export default function NewTask() {
       <div
         ref={scrollRef}
         aria-live="polite"
-        className="mt-4 max-h-[55vh] min-h-[38vh] space-y-3 overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-4"
+        className="relative isolate mt-4 max-h-[55vh] min-h-[38vh] space-y-3 overflow-y-auto overscroll-contain rounded-2xl border border-border/70 bg-card/50 p-4 backdrop-blur-sm"
       >
+        <Aurora className="-z-10 opacity-50" intensity="subtle" />
         {history.map((turn, i) => (
           <Bubble key={i} role={turn.role} text={turn.content} />
         ))}
@@ -316,7 +335,7 @@ export default function NewTask() {
       {error && (
         <div
           role="alert"
-          className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+          className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive-foreground"
         >
           <span>{error}</span>
           <button onClick={retry} className={`shrink-0 rounded font-medium underline ${FOCUS}`}>
@@ -336,10 +355,10 @@ export default function NewTask() {
                     key={opt}
                     aria-pressed={selected.includes(opt)}
                     onClick={() => toggle(opt)}
-                    className={`rounded-full border px-3 py-1.5 text-sm transition ${FOCUS} ${
+                    className={`rounded-full border px-3.5 py-1.5 text-sm transition-colors ${FOCUS} ${
                       selected.includes(opt)
-                        ? "border-foreground bg-secondary text-foreground"
-                        : "border-input bg-card text-foreground hover:border-foreground/40"
+                        ? "border-primary bg-primary/10 text-foreground"
+                        : "border-border/70 bg-card/40 text-foreground hover:border-primary/40"
                     }`}
                   >
                     {selected.includes(opt) ? "✓ " : ""}
@@ -349,7 +368,7 @@ export default function NewTask() {
                   <button
                     key={opt}
                     onClick={() => answer(opt)}
-                    className={`rounded-full border border-input bg-card px-3 py-1.5 text-sm text-foreground transition hover:border-foreground/40 hover:bg-secondary ${FOCUS}`}
+                    className={`rounded-full border border-border/70 bg-card/40 px-3.5 py-1.5 text-sm text-foreground transition-colors hover:border-primary/40 ${FOCUS}`}
                   >
                     {opt}
                   </button>
@@ -359,12 +378,9 @@ export default function NewTask() {
           )}
 
           {current.allowMultiple && selected.length > 0 && (
-            <button
-              onClick={() => answer(selected.join(", "))}
-              className={`rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 ${FOCUS}`}
-            >
+            <Button onClick={() => answer(selected.join(", "))} size="sm">
               Continue with {selected.length} selected
-            </button>
+            </Button>
           )}
 
           {current.allowFreeText && (
@@ -383,15 +399,11 @@ export default function NewTask() {
                 autoComplete="off"
                 enterKeyHint="send"
                 placeholder={current.options.length > 0 ? "Or type your own answer…" : "Type your answer…"}
-                className={`flex-1 rounded-lg border border-input px-3 py-2 text-sm focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/40`}
+                className={`flex-1 ${INPUT}`}
               />
-              <button
-                type="submit"
-                disabled={!text.trim()}
-                className={`rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50 ${FOCUS}`}
-              >
+              <Button type="submit" disabled={!text.trim()}>
                 Send
-              </button>
+              </Button>
             </form>
           )}
         </div>
@@ -399,8 +411,12 @@ export default function NewTask() {
 
       {/* Final confirmation */}
       {!loading && done && current?.task && (
-        <div className="mt-4 rounded-xl border border-border bg-card p-5 shadow-sm">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-foreground">Ready to go</h2>
+        <div className="relative isolate mt-4 overflow-hidden rounded-2xl border border-primary/25 bg-card/40 p-5 backdrop-blur-sm">
+          <Aurora className="-z-10" intensity="subtle" />
+          <div className="flex items-center gap-2">
+            <span className="size-1.5 rounded-full bg-primary animate-signal-pulse motion-reduce:animate-none" aria-hidden="true" />
+            <h2 className="telemetry text-primary">Ready to go</h2>
+          </div>
           <p className="mt-2 text-pretty text-sm text-foreground">{current.task.description}</p>
 
           <ul className="mt-3 space-y-1 text-sm">
@@ -417,7 +433,7 @@ export default function NewTask() {
           </ul>
 
           {multiBlocked && (
-            <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+            <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-200">
               {maxBiz === 1 ? (
                 <>
                   Calling several numbers with one prompt is a{" "}
@@ -451,7 +467,7 @@ export default function NewTask() {
             id="language"
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/40"
+            className={`mt-1 ${INPUT}`}
           >
             {LANGUAGES.map((l) => (
               <option key={l.code} value={l.code}>
@@ -462,23 +478,36 @@ export default function NewTask() {
 
           <fieldset className="mt-4">
             <legend className="text-sm font-medium text-foreground">Assistant voice</legend>
-            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {VOICES.map((v) => (
-                <button
-                  key={v.id}
-                  type="button"
-                  aria-pressed={voiceId === v.id}
-                  onClick={() => setVoiceId(v.id)}
-                  className={`rounded-lg border px-3 py-2 text-left transition ${FOCUS} ${
-                    voiceId === v.id
-                      ? "border-foreground bg-secondary"
-                      : "border-input bg-card hover:border-foreground/40"
-                  }`}
-                >
-                  <span className="block text-sm font-medium">{v.label}</span>
-                  <span className="block text-xs text-muted-foreground">{v.note}</span>
-                </button>
-              ))}
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {VOICES.map((v) => {
+                const caller = callerForVoice(v.id || undefined);
+                const selected = voiceId === v.id;
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setVoiceId(v.id)}
+                    className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors ${FOCUS} ${
+                      selected
+                        ? "border-primary bg-primary/10"
+                        : "border-border/70 bg-card/40 hover:border-primary/40"
+                    }`}
+                  >
+                    <img
+                      src={caller.avatar}
+                      alt=""
+                      width={36}
+                      height={36}
+                      className={`size-9 shrink-0 rounded-lg border object-cover ${selected ? "border-primary/60" : "border-border/70"}`}
+                    />
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-medium">{v.label}</span>
+                      <span className="block truncate text-xs text-muted-foreground">{v.note}</span>
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </fieldset>
 
@@ -491,7 +520,7 @@ export default function NewTask() {
             onChange={(e) => setContext(e.target.value)}
             rows={2}
             placeholder="Account #, reference info, talking points the agent can use…"
-            className="mt-1 w-full rounded-lg border border-input px-3 py-2 text-sm focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/40"
+            className={`mt-1 ${INPUT}`}
           />
 
           <fieldset className="mt-4">
@@ -507,12 +536,12 @@ export default function NewTask() {
                     disabled={locked}
                     onClick={() => !locked && setScheduleMode(m)}
                     title={locked ? "Scheduling is a Pro feature" : undefined}
-                    className={`flex flex-1 items-center justify-center gap-1 rounded-lg border px-3 py-2 text-sm transition ${FOCUS} ${
+                    className={`flex flex-1 items-center justify-center gap-1 rounded-xl border px-3 py-2 text-sm transition-colors ${FOCUS} ${
                       locked
-                        ? "cursor-not-allowed border-border bg-secondary/50 text-muted-foreground"
+                        ? "cursor-not-allowed border-border/60 bg-secondary/40 text-muted-foreground"
                         : scheduleMode === m
-                          ? "border-foreground bg-secondary text-foreground"
-                          : "border-input bg-card text-foreground hover:border-foreground/40"
+                          ? "border-primary bg-primary/10 text-foreground"
+                          : "border-border/70 bg-card/40 text-foreground hover:border-primary/40"
                     }`}
                   >
                     {m === "now" ? "Call now" : m === "later" ? "Schedule" : "Repeat"}
@@ -541,7 +570,7 @@ export default function NewTask() {
                 type="datetime-local"
                 value={runAt}
                 onChange={(e) => setRunAt(e.target.value)}
-                className="mt-3 w-full rounded-lg border border-input px-3 py-2 text-sm focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/40"
+                className={`mt-3 ${INPUT}`}
               />
             )}
 
@@ -553,10 +582,10 @@ export default function NewTask() {
                       key={p.cron}
                       type="button"
                       onClick={() => setCron(p.cron)}
-                      className={`rounded-full border px-3 py-1 text-xs ${FOCUS} ${
+                      className={`rounded-full border px-3 py-1 text-xs transition-colors ${FOCUS} ${
                         cron === p.cron
-                          ? "border-foreground bg-secondary text-foreground"
-                          : "border-input text-muted-foreground hover:border-foreground/40"
+                          ? "border-primary bg-primary/10 text-foreground"
+                          : "border-border/70 bg-card/40 text-muted-foreground hover:border-primary/40"
                       }`}
                     >
                       {p.label}
@@ -568,7 +597,7 @@ export default function NewTask() {
                   onChange={(e) => setCron(e.target.value)}
                   aria-label="Cron expression"
                   spellCheck={false}
-                  className="w-full rounded-lg border border-input px-3 py-2 font-mono text-sm focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/40"
+                  className={`font-mono ${INPUT}`}
                 />
                 <p className="text-xs text-muted-foreground">
                   Cron expression (min hour day month weekday), evaluated in your timezone.
@@ -578,7 +607,7 @@ export default function NewTask() {
                     type="checkbox"
                     checked={rememberPrevious}
                     onChange={(e) => setRememberPrevious(e.target.checked)}
-                    className="rounded border-input"
+                    className="rounded border-border/80 accent-primary"
                   />
                   Let the agent reference what happened on previous calls
                 </label>
@@ -601,7 +630,7 @@ export default function NewTask() {
                 budgetTouched.current = true;
                 setBudget(e.target.value);
               }}
-              className="mt-1 w-28 rounded-lg border border-input px-3 py-2 text-sm tabular-nums focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/40"
+              className={`mt-1 w-28 tabular-nums ${INPUT}`}
             />
             <p className="mt-1 text-xs text-muted-foreground">
               The agent stops once it’s spent this many minutes — up to ~{budgetCalls} call
@@ -617,33 +646,41 @@ export default function NewTask() {
           )}
 
           {billingBlock && (
-            <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-4" role="alert">
-              <p className="text-sm font-medium text-amber-900">{billingBlock}</p>
-              <Link
-                to="/billing"
-                className={`mt-3 inline-block rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-amber-700 ${FOCUS}`}
-              >
-                Go to Billing →
-              </Link>
+            <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-4" role="alert">
+              <p className="text-sm font-medium text-amber-200">{billingBlock}</p>
+              <Button asChild variant="outline" size="sm" className="mt-3">
+                <Link to="/billing">Go to Billing →</Link>
+              </Button>
             </div>
           )}
 
+          {current?.task?.businesses?.some((b) => isEuRegulatedNumber(b.phoneNumber)) && (
+            <p className="mt-3 flex items-start gap-1.5 rounded-xl border border-border/70 bg-secondary/40 px-3 py-2 text-xs text-muted-foreground">
+              <span aria-hidden="true">🇪🇺</span>
+              <span>
+                EU/EEA number detected — the agent will disclose it’s an AI on the call, as required
+                by the EU AI Act. This is enforced and can’t be turned off.
+              </span>
+            </p>
+          )}
+
           {status === "signedIn" ? (
-            <button
-              onClick={confirm}
-              disabled={creating}
-              className={`mt-4 w-full rounded-lg bg-primary py-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50 ${FOCUS}`}
-            >
-              {creating
-                ? "Working…"
-                : scheduleMode === "now"
-                  ? "Confirm & make the calls"
-                  : scheduleMode === "later"
-                    ? "Schedule the call"
-                    : "Create recurring schedule"}
-            </button>
+            <Button onClick={confirm} disabled={creating} size="lg" className="mt-4 w-full">
+              {creating ? (
+                <>
+                  <span className="size-1.5 rounded-full bg-primary-foreground animate-signal-pulse motion-reduce:animate-none" aria-hidden="true" />
+                  Working…
+                </>
+              ) : scheduleMode === "now" ? (
+                "Confirm & make the calls"
+              ) : scheduleMode === "later" ? (
+                "Schedule the call"
+              ) : (
+                "Create recurring schedule"
+              )}
+            </Button>
           ) : (
-            <div className="mt-4 rounded-lg border border-border bg-secondary/60 p-4">
+            <div className="mt-4 rounded-xl border border-border/70 bg-secondary/40 p-4 backdrop-blur-sm">
               <p className="text-sm font-semibold text-foreground">Last step — confirm it’s you</p>
               <p className="mt-1 text-xs text-muted-foreground">
                 We just need this to call on your behalf and send you the report. Your first 2 calls
@@ -651,6 +688,16 @@ export default function NewTask() {
               </p>
               {regStep === "form" ? (
                 <form onSubmit={startRegister} className="mt-3 space-y-2">
+                  <input
+                    type="text"
+                    value={regName}
+                    onChange={(e) => setRegName(e.target.value)}
+                    required
+                    autoComplete="name"
+                    placeholder="Your name"
+                    aria-label="Your name"
+                    className={REG_INPUT}
+                  />
                   <input
                     type="email"
                     value={regEmail}
@@ -672,13 +719,13 @@ export default function NewTask() {
                     className={REG_INPUT}
                   />
                   {regError && (
-                    <p role="alert" className="text-sm text-red-600">
+                    <p role="alert" className="text-sm text-destructive">
                       {regError}
                     </p>
                   )}
-                  <button type="submit" disabled={regBusy} className={REG_BTN}>
+                  <Button type="submit" disabled={regBusy} className="w-full">
                     {regBusy ? "Creating…" : `Create account & place ${callCount === 1 ? "the call" : "the calls"}`}
-                  </button>
+                  </Button>
                   <p className="text-center text-[11px] text-muted-foreground">
                     8+ characters, with upper, lower, and a number.
                   </p>
@@ -700,13 +747,13 @@ export default function NewTask() {
                     className={REG_INPUT}
                   />
                   {regError && (
-                    <p role="alert" className="text-sm text-red-600">
+                    <p role="alert" className="text-sm text-destructive">
                       {regError}
                     </p>
                   )}
-                  <button type="submit" disabled={regBusy} className={REG_BTN}>
+                  <Button type="submit" disabled={regBusy} className="w-full">
                     {regBusy ? "Placing your call…" : "Verify & place the call"}
-                  </button>
+                  </Button>
                   <button
                     type="button"
                     onClick={() => cognito.resendCode(regEmail.trim()).catch(() => {})}
@@ -724,17 +771,16 @@ export default function NewTask() {
 
       {/* Task Brief — the live "receipt" of the conversation */}
       <aside className="lg:sticky lg:top-8">
-        <div className="rounded-xl border border-border bg-card p-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Task brief
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">Fills in as you answer.</p>
+        <div className="relative isolate overflow-hidden rounded-2xl border border-border/70 bg-card/50 p-5 backdrop-blur-sm">
+          <div className="flex items-center gap-2">
+            <SignalBars className="text-primary [height:0.7rem]" />
+            <p className="telemetry text-primary">Task brief</p>
+          </div>
+          <p className="mt-1.5 text-xs text-muted-foreground">Fills in as you answer.</p>
 
           <div className="mt-4 space-y-4 text-sm">
             <div>
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Goal
-              </p>
+              <p className="telemetry text-muted-foreground">Goal</p>
               <p className="mt-1 text-pretty">
                 {done && current?.task ? (
                   current.task.description
@@ -745,8 +791,8 @@ export default function NewTask() {
             </div>
 
             {done && current?.task && current.task.businesses.length > 0 && (
-              <div className="border-t border-border pt-3">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <div className="border-t border-border/70 pt-3">
+                <p className="telemetry text-muted-foreground">
                   Calling ({current.task.businesses.length})
                 </p>
                 <ul className="mt-1.5 space-y-1.5">
@@ -765,16 +811,14 @@ export default function NewTask() {
             )}
 
             {done && (
-              <div className="border-t border-border pt-3">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Voice · Language · When
-                </p>
+              <div className="border-t border-border/70 pt-3">
+                <p className="telemetry text-muted-foreground">Voice · Language · When</p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {[voiceName, langName, whenLabel, ...(budget ? [`${budget} min budget`] : [])].map(
                     (chip) => (
                       <span
                         key={chip}
-                        className="rounded-full border border-border bg-secondary px-2 py-0.5 text-xs text-muted-foreground"
+                        className="rounded-full border border-border/70 bg-secondary/40 px-2 py-0.5 text-xs text-muted-foreground"
                       >
                         {chip}
                       </span>
@@ -794,19 +838,23 @@ function Stepper({ done }: { done: boolean }) {
   const steps = ["Describe your task", "Review & confirm"];
   const active = done ? 1 : 0;
   return (
-    <ol className="mt-3 flex items-center gap-2 text-xs">
+    <ol className="mt-4 flex items-center gap-2 text-xs">
       {steps.map((s, i) => (
         <li key={s} className="flex items-center gap-2">
           <span
             aria-hidden="true"
             className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-semibold ${
-              i <= active ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground"
+              i <= active
+                ? "bg-primary text-primary-foreground shadow-[var(--glow-signal)]"
+                : "border border-border/70 bg-secondary/40 text-muted-foreground"
             }`}
           >
             {i + 1}
           </span>
           <span className={i === active ? "font-medium text-foreground" : "text-muted-foreground"}>{s}</span>
-          {i < steps.length - 1 && <span aria-hidden="true" className="mx-1 h-px w-6 bg-border" />}
+          {i < steps.length - 1 && (
+            <span aria-hidden="true" className="mx-1 h-px w-6 bg-gradient-to-r from-primary/40 to-border" />
+          )}
         </li>
       ))}
     </ol>
@@ -816,11 +864,11 @@ function Stepper({ done }: { done: boolean }) {
 function Typing() {
   return (
     <div className="flex justify-start" aria-label="Assistant is typing">
-      <div className="flex items-center gap-1 rounded-2xl bg-secondary px-4 py-3">
+      <div className="flex items-center gap-1 rounded-2xl border border-border/70 bg-secondary/40 px-4 py-3 backdrop-blur-sm">
         {[0, 1, 2].map((i) => (
           <span
             key={i}
-            className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground motion-reduce:animate-none"
+            className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary motion-reduce:animate-none"
             style={{ animationDelay: `${i * 0.15}s` }}
           />
         ))}
@@ -834,8 +882,10 @@ function Bubble({ role, text }: { role: "agent" | "user" | "assistant"; text: st
   return (
     <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
       <div
-        className={`max-w-[80%] whitespace-pre-wrap break-words rounded-2xl px-4 py-2 text-sm ${
-          isUser ? "bg-primary text-primary-foreground" : "bg-secondary text-foreground"
+        className={`max-w-[80%] whitespace-pre-wrap break-words rounded-2xl border px-4 py-2 text-sm backdrop-blur-sm ${
+          isUser
+            ? "border-primary/30 bg-primary/10 text-foreground"
+            : "border-border/70 bg-secondary/40 text-foreground"
         }`}
       >
         {text}

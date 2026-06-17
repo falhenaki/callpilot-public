@@ -24,12 +24,15 @@ function cognitoUser(email: string): CognitoUser {
   return new CognitoUser({ Username: email, Pool: userPool() });
 }
 
-export async function signUp(email: string, password: string): Promise<void> {
+export async function signUp(email: string, password: string, name: string): Promise<void> {
   return new Promise((resolve, reject) => {
     userPool().signUp(
       email,
       password,
-      [new CognitoUserAttribute({ Name: "email", Value: email })],
+      [
+        new CognitoUserAttribute({ Name: "email", Value: email }),
+        new CognitoUserAttribute({ Name: "name", Value: name }),
+      ],
       [],
       (err) => (err ? reject(err) : resolve()),
     );
@@ -66,6 +69,7 @@ export function signOut(): void {
 
 export interface CurrentUser {
   email: string;
+  name?: string;
 }
 
 /** Returns the signed-in user, refreshing the session if needed, or null. */
@@ -78,8 +82,10 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
         resolve(null);
         return;
       }
-      const email = session.getIdToken().payload.email as string | undefined;
-      resolve({ email: email ?? user.getUsername() });
+      const payload = session.getIdToken().payload;
+      const email = payload.email as string | undefined;
+      const name = typeof payload.name === "string" ? payload.name : undefined;
+      resolve({ email: email ?? user.getUsername(), name });
     });
   });
 }

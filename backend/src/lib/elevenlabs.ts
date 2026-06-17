@@ -2,28 +2,28 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 const BASE_URL = "https://api.elevenlabs.io";
 
-/** Voices registered on the agent as override-able. Keep in sync with the agent's supported_voices. */
+/**
+ * Curated voices. Arabic always uses Sara via the agent's `ar` language preset
+ * (so picking a voice mainly applies to English calls); Mark is the English
+ * default on the agent. Keep in sync with the agent config.
+ */
 export const VOICES: { id: string; label: string }[] = [
-  { id: "21m00Tcm4TlvDq8ikWAM", label: "Rachel — warm, female" },
-  { id: "pNInz6obpgDQGcFmaJgB", label: "Adam — deep, male" },
-  { id: "ErXwobaYiN019PkySvjV", label: "Antoni — friendly, male" },
-  { id: "EXAVITQu4vr4xnSDxMaL", label: "Bella — soft, female" },
+  { id: "gPPH6SLdL8XSX6GNJ40G", label: "Brian — English, male (natural)" },
+  { id: "AVxixRiQaPENWadYo6VD", label: "Sara — Saudi Arabic, female" },
 ];
 
 export function isValidVoiceId(voiceId: string): boolean {
   return VOICES.some((v) => v.id === voiceId);
 }
 
-/** Languages registered on the agent (must match its language_presets). en = default. */
+/**
+ * Languages the app supports (must match the agent's language_presets). en =
+ * default (Mark voice); ar uses the Saudi `ar` preset (Sara voice). Limited to
+ * en/ar so every language + voice can be quality-checked.
+ */
 export const LANGUAGES: { code: string; label: string }[] = [
   { code: "en", label: "English" },
   { code: "ar", label: "Arabic" },
-  { code: "es", label: "Spanish" },
-  { code: "fr", label: "French" },
-  { code: "de", label: "German" },
-  { code: "hi", label: "Hindi" },
-  { code: "zh", label: "Mandarin Chinese" },
-  { code: "pt", label: "Portuguese" },
 ];
 
 export function isValidLanguage(code: string): boolean {

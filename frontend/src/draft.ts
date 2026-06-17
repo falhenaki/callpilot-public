@@ -49,6 +49,7 @@ export interface PendingTask {
   language?: string;
   context?: string;
   budgetMinutes?: number;
+  style?: string[];
 }
 
 export function savePendingTask(task: PendingTask): void {
