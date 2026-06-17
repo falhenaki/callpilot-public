@@ -8,9 +8,11 @@ import { Logomark } from "@/components/Logomark";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Footer } from "@/components/Footer";
+import { ScrollManager } from "@/components/ScrollManager";
 import Billing from "./pages/Billing";
 import Blog from "./pages/Blog";
 import BlogPost from "./pages/BlogPost";
+import Careers from "./pages/Careers";
 import Company from "./pages/Company";
 import Landing from "./pages/Landing";
 import Legal from "./pages/Legal";
@@ -34,6 +36,7 @@ export default function App() {
   if (status === "signedIn") {
     return (
       <div className="min-h-screen md:flex">
+        <ScrollManager />
         <Sidebar />
         <MobileBar />
         <main className="flex-1 px-4 py-6 md:px-8 md:py-8">
@@ -58,6 +61,7 @@ export default function App() {
   // Landing is full-bleed; everything else gets a centered container.
   return (
     <div className="flex min-h-screen flex-col">
+      <ScrollManager />
       <Header />
       <div className="flex-1">
         <Routes>
@@ -69,6 +73,7 @@ export default function App() {
           <Route path="/blog" element={<Padded><Blog /></Padded>} />
           <Route path="/blog/:slug" element={<Padded><BlogPost /></Padded>} />
           <Route path="/company" element={<Padded><Company /></Padded>} />
+          <Route path="/careers" element={<Padded><Careers /></Padded>} />
           <Route path="/privacy" element={<Padded><Legal kind="privacy" /></Padded>} />
           <Route path="/terms" element={<Padded><Legal kind="terms" /></Padded>} />
           <Route path="/login" element={<Padded><Login /></Padded>} />

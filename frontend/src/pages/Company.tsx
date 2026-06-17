@@ -1,4 +1,5 @@
 import { ArrowRight, Globe, Heart, ShieldCheck, Sparkles } from "lucide-react";
+import { Link } from "react-router-dom";
 import { CALLERS } from "../callers";
 import { Aurora } from "@/components/Aurora";
 import { Reveal } from "@/components/Reveal";
@@ -154,10 +155,10 @@ export default function Company() {
               </div>
               <div className="lg:justify-self-end">
                 <Button asChild size="lg">
-                  <a href="mailto:careers@callpilot.ai?subject=Joining%20CallPilot">
-                    Get in touch
+                  <Link to="/careers">
+                    See open roles
                     <ArrowRight className="size-4" aria-hidden />
-                  </a>
+                  </Link>
                 </Button>
               </div>
             </div>

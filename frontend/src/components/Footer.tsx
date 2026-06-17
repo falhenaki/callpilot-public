@@ -17,7 +17,7 @@ const COLS: { heading: string; links: { label: string; to: string; external?: bo
     links: [
       { label: "About", to: "/company" },
       { label: "Blog", to: "/blog" },
-      { label: "Careers", to: "/company#careers" },
+      { label: "Careers", to: "/careers" },
       { label: "Contact", to: "mailto:hello@callpilot.ai", external: true },
     ],
   },
