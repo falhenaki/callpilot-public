@@ -6,6 +6,7 @@ import {
   FileText,
   MessageSquareText,
   PhoneCall,
+  Play,
   ShieldCheck,
 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
@@ -14,6 +15,7 @@ import { api } from "../api";
 import PricingGrid from "../components/PricingGrid";
 import { saveDraft, savePlanIntent } from "../draft";
 import { CALLERS } from "../callers";
+import { useVoicePreview } from "../useVoicePreview";
 import { Aurora, SignalBars } from "@/components/Aurora";
 import { Reveal } from "@/components/Reveal";
 import { Button } from "@/components/ui/button";
@@ -77,6 +79,7 @@ export default function Landing() {
   const { status } = useAuth();
   const [draft, setDraft] = useState("");
   const [busyTier, setBusyTier] = useState<string | null>(null);
+  const { playing, play } = useVoicePreview();
 
   // Pricing cards lead to payment: signed in → Stripe; anonymous → sign up then check out.
   const selectPlan = async (tier: string) => {
@@ -266,30 +269,50 @@ export default function Landing() {
           </p>
         </Reveal>
         <div className="mx-auto mt-12 grid max-w-3xl gap-6 sm:grid-cols-2">
-          {CALLERS.map((c, i) => (
-            <Reveal key={c.name} delay={0.08 * i}>
-              <div className="group flex h-full items-center gap-5 rounded-2xl border border-border/70 bg-card/50 p-6 backdrop-blur-sm transition-colors hover:border-primary/40">
-                <div className="relative shrink-0">
-                  <img
-                    src={c.avatar}
-                    alt={`${c.name}, the ${c.language} CallPilot agent`}
-                    width={80}
-                    height={80}
-                    loading="lazy"
-                    className="size-20 rounded-2xl border border-border/70 object-cover"
-                  />
-                  <span className="absolute -bottom-1 -right-1 flex items-center justify-center rounded-full border-2 border-card bg-card p-1">
-                    <SignalBars className="h-3 text-primary" />
-                  </span>
-                </div>
-                <div className="min-w-0">
-                  <h3 className="font-display text-xl font-semibold tracking-tight">{c.name}</h3>
-                  <p className="text-sm text-primary">{c.language}</p>
-                  <p className="mt-1.5 text-sm text-muted-foreground">{c.tagline}</p>
-                </div>
-              </div>
-            </Reveal>
-          ))}
+          {CALLERS.map((c, i) => {
+            const isPlaying = playing === c.name;
+            return (
+              <Reveal key={c.name} delay={0.08 * i}>
+                <button
+                  type="button"
+                  onClick={() => play(c.name, c.preview)}
+                  aria-label={`Hear ${c.name}'s voice`}
+                  className="group flex h-full w-full items-center gap-5 rounded-2xl border border-border/70 bg-card/50 p-6 text-left backdrop-blur-sm transition-colors hover:border-primary/40"
+                >
+                  <div className="relative shrink-0">
+                    <img
+                      src={c.avatar}
+                      alt={`${c.name}, the ${c.language} CallPilot agent`}
+                      width={80}
+                      height={80}
+                      loading="lazy"
+                      className="size-20 rounded-2xl border border-border/70 object-cover"
+                    />
+                    {/* Hover/playing scrim with a play affordance over the avatar. */}
+                    <span
+                      className={`absolute inset-0 flex items-center justify-center rounded-2xl bg-background/55 transition-opacity ${
+                        isPlaying ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                      }`}
+                    >
+                      {isPlaying ? (
+                        <SignalBars className="h-5 text-primary" />
+                      ) : (
+                        <Play className="size-6 fill-current text-primary" aria-hidden />
+                      )}
+                    </span>
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-display text-xl font-semibold tracking-tight">{c.name}</h3>
+                    <p className="text-sm text-primary">{c.language}</p>
+                    <p className="mt-1.5 text-sm text-muted-foreground">{c.tagline}</p>
+                    <span className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                      {isPlaying ? "Playing…" : "Tap to hear"}
+                    </span>
+                  </div>
+                </button>
+              </Reveal>
+            );
+          })}
         </div>
         <div className="mt-8 text-center">
           <Link

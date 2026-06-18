@@ -1,7 +1,8 @@
-import { ArrowRight, Globe, Heart, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowRight, Globe, Heart, Play, ShieldCheck, Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
 import { CALLERS } from "../callers";
-import { Aurora } from "@/components/Aurora";
+import { useVoicePreview } from "../useVoicePreview";
+import { Aurora, SignalBars } from "@/components/Aurora";
 import { Reveal } from "@/components/Reveal";
 import { Button } from "@/components/ui/button";
 
@@ -31,6 +32,7 @@ const STATS = [
 ];
 
 export default function Company() {
+  const { playing, play } = useVoicePreview();
   return (
     <div className="space-y-28">
       {/* Hero */}
@@ -93,11 +95,18 @@ export default function Company() {
           </p>
         </Reveal>
         <div className="mx-auto mt-12 grid max-w-3xl gap-6 sm:grid-cols-2">
-          {CALLERS.map((c, i) => (
+          {CALLERS.map((c, i) => {
+            const isPlaying = playing === c.name;
+            return (
             <Reveal key={c.name} delay={0.08 * i}>
               <div className="group relative h-full overflow-hidden rounded-2xl border border-border/70 bg-card/50 p-6 backdrop-blur-sm transition-colors hover:border-primary/40">
                 <div className="flex items-center gap-4">
-                  <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => play(c.name, c.preview)}
+                    aria-label={`Hear ${c.name}'s voice`}
+                    className="relative shrink-0 rounded-2xl outline-none focus-visible:ring-[3px] focus-visible:ring-primary/40"
+                  >
                     <img
                       src={c.avatar}
                       alt={`${c.name}, the ${c.language} CallPilot agent`}
@@ -106,12 +115,25 @@ export default function Company() {
                       loading="lazy"
                       className="size-[72px] rounded-2xl border border-border/70 object-cover"
                     />
-                    <span className="absolute -bottom-1 -right-1 size-3.5 rounded-full border-2 border-card bg-primary shadow-[var(--glow-signal)]" />
-                  </div>
+                    {/* Play affordance on hover; equalizer while playing. */}
+                    <span
+                      className={`absolute inset-0 flex items-center justify-center rounded-2xl bg-background/55 transition-opacity ${
+                        isPlaying ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                      }`}
+                    >
+                      {isPlaying ? (
+                        <SignalBars className="h-5 text-primary" />
+                      ) : (
+                        <Play className="size-5 fill-current text-primary" aria-hidden />
+                      )}
+                    </span>
+                  </button>
                   <div>
                     <h3 className="font-display text-xl font-semibold tracking-tight">{c.name}</h3>
                     <p className="text-sm text-primary">{c.language}</p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">{c.tagline}</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      {isPlaying ? "Playing…" : c.tagline}
+                    </p>
                   </div>
                 </div>
                 <p className="mt-5 text-sm text-muted-foreground">{c.bio}</p>
@@ -127,7 +149,8 @@ export default function Company() {
                 </ul>
               </div>
             </Reveal>
-          ))}
+            );
+          })}
         </div>
       </section>
 

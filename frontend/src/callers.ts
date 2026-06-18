@@ -9,6 +9,8 @@ export type Caller = {
   tagline: string;
   bio: string;
   strengths: string[];
+  /** Short greeting clip in this caller's voice (static asset). */
+  preview: string;
 };
 
 export const CALLERS: Caller[] = [
@@ -20,6 +22,7 @@ export const CALLERS: Caller[] = [
     tagline: "Calm, friendly, hard to fluster",
     bio: "Brian handles your English-language calls — quotes, bookings, and the back-and-forth of talking a price down. Warm and unhurried, he keeps to your goal and never oversteps it.",
     strengths: ["Price negotiation", "Appointment booking", "Patient on hold"],
+    preview: "/brand/voices/brian.mp3",
   },
   {
     voiceId: "AVxixRiQaPENWadYo6VD",
@@ -29,6 +32,7 @@ export const CALLERS: Caller[] = [
     tagline: "Fluent, polite, precise",
     bio: "Sara takes your Arabic-language calls in a natural Saudi dialect. She’s polished and respectful, gathers exactly what you asked for, and reports it back in plain language.",
     strengths: ["Native Saudi dialect", "Confirming details", "Polite persistence"],
+    preview: "/brand/voices/sara.mp3",
   },
 ];
 

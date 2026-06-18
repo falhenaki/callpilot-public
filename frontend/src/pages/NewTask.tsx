@@ -11,6 +11,7 @@ import { LANGUAGES } from "../languages";
 import { MIN_BILLABLE_MINUTES } from "../plans";
 import { VOICES, DEFAULT_VOICE_ID } from "../voices";
 import { callerForVoice } from "../callers";
+import { useVoicePreview } from "../useVoicePreview";
 import { Aurora, SignalBars } from "@/components/Aurora";
 import { Button } from "@/components/ui/button";
 import type { IntakeResponse, IntakeTurn } from "../types";
@@ -82,25 +83,12 @@ export default function NewTask() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const lastSent = useRef<IntakeTurn[] | null>(null);
-  const previewRef = useRef<HTMLAudioElement | null>(null);
-  const [previewing, setPreviewing] = useState<string | null>(null);
+  const { playing: previewing, play: playPreview, stop: stopPreview } = useVoicePreview();
 
-  // Pick a voice and play its one-line greeting so the user hears it. Restarts
-  // if the same card is tapped again; stops any clip already playing.
+  // Pick a voice and play its one-line greeting so the user hears it.
   const selectVoice = (id: string, preview: string) => {
     setVoiceId(id);
-    let audio = previewRef.current;
-    if (!audio) {
-      audio = new Audio();
-      audio.onended = () => setPreviewing(null);
-      audio.onerror = () => setPreviewing(null);
-      previewRef.current = audio;
-    }
-    audio.pause();
-    audio.src = preview;
-    audio.currentTime = 0;
-    setPreviewing(id);
-    void audio.play().catch(() => setPreviewing(null));
+    playPreview(id, preview);
   };
 
   const done = !!(current?.done && current.task);
@@ -120,9 +108,6 @@ export default function NewTask() {
       inputRef.current?.focus();
     }
   }, [loading, done, current]);
-
-  // Stop any voice preview when leaving the page.
-  useEffect(() => () => previewRef.current?.pause(), []);
 
   // Grow the answer textarea to fit its content (and shrink back when cleared).
   useEffect(() => {
@@ -195,8 +180,7 @@ export default function NewTask() {
     setBillingBlock(null);
     setVoiceId(DEFAULT_VOICE_ID);
     setStyleToggles([]);
-    previewRef.current?.pause();
-    setPreviewing(null);
+    stopPreview();
   };
 
   const toggle = (opt: string) =>
