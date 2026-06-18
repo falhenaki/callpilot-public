@@ -101,6 +101,7 @@ export interface ScheduleInput {
   voiceId?: string;
   language?: string;
   context?: string;
+  style?: string[];
   recurrence: Recurrence;
   cron?: string;
   timezone?: string;

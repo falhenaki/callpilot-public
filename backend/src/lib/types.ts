@@ -118,6 +118,8 @@ export interface Schedule {
   language?: string;
   /** Free-text knowledge/context for the agent on each run. */
   context?: string;
+  /** Persona/style toggles applied to every run of this schedule. */
+  style?: CallStyleToggle[];
   recurrence: Recurrence;
   /** Cron expression (when recurrence === "cron"). */
   cron?: string;

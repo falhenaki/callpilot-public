@@ -55,6 +55,7 @@ async function fireSchedule(s: Schedule): Promise<void> {
         voiceId: s.voiceId,
         language: s.language,
         context: s.context,
+        style: s.style,
         scheduleId: s.scheduleId,
         previousCallsContext,
       });

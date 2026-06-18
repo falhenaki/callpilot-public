@@ -9,7 +9,7 @@ import { isValidCron, nextCronRun } from "../lib/cron";
 import { putSchedule } from "../lib/ddb";
 import { badRequest, json, parseBody, paymentRequired, serverError, unauthorized } from "../lib/http";
 import { normalizeBusinesses, validateTaskInput } from "./createTask";
-import type { Business, Recurrence, Schedule } from "../lib/types";
+import { CALL_STYLE_TOGGLES, type Business, type CallStyleToggle, type Recurrence, type Schedule } from "../lib/types";
 
 interface ScheduleRequest {
   description?: string;
@@ -17,6 +17,7 @@ interface ScheduleRequest {
   voiceId?: string;
   language?: string;
   context?: string;
+  style?: CallStyleToggle[];
   recurrence?: Recurrence;
   cron?: string;
   timezone?: string;
@@ -68,6 +69,9 @@ export async function handler(
     }
 
     const description = body.description!.trim();
+    const styleToggles = (body.style ?? []).filter((s): s is CallStyleToggle =>
+      CALL_STYLE_TOGGLES.includes(s),
+    );
     const now = new Date().toISOString();
     const schedule: Schedule = {
       scheduleId: randomUUID(),
@@ -78,6 +82,7 @@ export async function handler(
       voiceId: body.voiceId,
       language: body.language,
       context: body.context?.trim() || undefined,
+      ...(styleToggles.length ? { style: styleToggles } : {}),
       recurrence,
       ...(recurrence === "cron" ? { cron: body.cron, timezone: body.timezone } : {}),
       nextRunAt,

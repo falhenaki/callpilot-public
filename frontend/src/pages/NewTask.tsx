@@ -8,7 +8,7 @@ import { savePendingTask, takeDraft } from "../draft";
 import { isEuRegulatedNumber } from "../compliance";
 import { LANGUAGES } from "../languages";
 import { MIN_BILLABLE_MINUTES } from "../plans";
-import { VOICES } from "../voices";
+import { VOICES, DEFAULT_VOICE_ID } from "../voices";
 import { callerForVoice } from "../callers";
 import { Aurora, SignalBars } from "@/components/Aurora";
 import { Button } from "@/components/ui/button";
@@ -32,6 +32,16 @@ const FOCUS = "focus-visible:outline-none focus-visible:ring-[3px] focus-visible
 const INPUT =
   "w-full rounded-xl border border-border/80 bg-card/60 px-3 py-2 text-sm text-foreground backdrop-blur-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-primary/60 focus-visible:ring-[3px] focus-visible:ring-primary/25";
 const REG_INPUT = INPUT;
+
+// User-selectable persona toggles. MIRRORS backend CALL_STYLE_TOGGLES, minus
+// `disclose` — that one is auto-enabled for EU/EEA numbers and can't be turned
+// off. These shape the agent's TONE only; the hard limits always hold.
+const CALL_STYLES: { id: string; label: string; note: string }[] = [
+  { id: "witty", label: "Witty", note: "Light humor and good-natured teasing" },
+  { id: "flirty", label: "Flirty", note: "Charming and warm with playful banter — always tasteful" },
+  { id: "persistent", label: "Persistent", note: "Treats a “no” as “not yet” and keeps finding new angles" },
+  { id: "improvise", label: "Improvise", note: "May invent low-stakes details to keep things flowing" },
+];
 
 export default function NewTask() {
   const navigate = useNavigate();
@@ -58,8 +68,9 @@ export default function NewTask() {
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [billingBlock, setBillingBlock] = useState<string | null>(null);
-  const [voiceId, setVoiceId] = useState("");
+  const [voiceId, setVoiceId] = useState(DEFAULT_VOICE_ID);
   const [language, setLanguage] = useState("en");
+  const [styleToggles, setStyleToggles] = useState<string[]>([]);
   const [context, setContext] = useState("");
   const [scheduleMode, setScheduleMode] = useState<"now" | "later" | "repeat">("now");
   const [budget, setBudget] = useState("");
@@ -68,7 +79,7 @@ export default function NewTask() {
   const [cron, setCron] = useState("0 9 * * *");
   const [rememberPrevious, setRememberPrevious] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const lastSent = useRef<IntakeTurn[] | null>(null);
 
   const done = !!(current?.done && current.task);
@@ -88,6 +99,14 @@ export default function NewTask() {
       inputRef.current?.focus();
     }
   }, [loading, done, current]);
+
+  // Grow the answer textarea to fit its content (and shrink back when cleared).
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [text, current]);
 
   // Default the per-task minute budget to comfortably cover one call per business
   // (until the user edits it). Each call bills at least the 2-minute minimum.
@@ -150,11 +169,15 @@ export default function NewTask() {
     setText("");
     setError(null);
     setBillingBlock(null);
-    setVoiceId("");
+    setVoiceId(DEFAULT_VOICE_ID);
+    setStyleToggles([]);
   };
 
   const toggle = (opt: string) =>
     setSelected((prev) => (prev.includes(opt) ? prev.filter((o) => o !== opt) : [...prev, opt]));
+
+  const toggleStyle = (id: string) =>
+    setStyleToggles((prev) => (prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id]));
 
   const confirm = async () => {
     if (!current?.task) return;
@@ -167,11 +190,12 @@ export default function NewTask() {
       ? current.task.businesses.slice(0, maxBiz)
       : current.task.businesses;
     const ctx = context.trim() || undefined;
-    // Compliance mirror: EU/EEA destinations require AI disclosure. The backend
-    // enforces this regardless; we send it too so the UX matches what will happen.
-    const style = businesses.some((b) => isEuRegulatedNumber(b.phoneNumber))
-      ? ["disclose"]
-      : undefined;
+    // User-chosen persona toggles, plus the compliance mirror: EU/EEA
+    // destinations require AI disclosure. The backend enforces `disclose`
+    // regardless; we send it too so the UX matches what will happen.
+    const euDisclose = businesses.some((b) => isEuRegulatedNumber(b.phoneNumber));
+    const styleList = [...styleToggles, ...(euDisclose ? ["disclose"] : [])];
+    const style = styleList.length ? styleList : undefined;
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     try {
       if (scheduleMode === "now") {
@@ -218,6 +242,7 @@ export default function NewTask() {
           voiceId: voiceId || undefined,
           language,
           context: ctx,
+          style,
           recurrence: "once",
           runAt: new Date(runAt).toISOString(),
           timezone: tz,
@@ -230,6 +255,7 @@ export default function NewTask() {
           voiceId: voiceId || undefined,
           language,
           context: ctx,
+          style,
           recurrence: "cron",
           cron: cron.trim(),
           timezone: tz,
@@ -389,17 +415,25 @@ export default function NewTask() {
                 e.preventDefault();
                 answer(text);
               }}
-              className="flex gap-2"
+              className="flex items-end gap-2"
             >
-              <input
+              <textarea
                 ref={inputRef}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  // Enter sends; Shift+Enter inserts a newline for longer answers.
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    answer(text);
+                  }
+                }}
+                rows={1}
                 aria-label="Your answer"
                 autoComplete="off"
                 enterKeyHint="send"
                 placeholder={current.options.length > 0 ? "Or type your own answer…" : "Type your answer…"}
-                className={`flex-1 ${INPUT}`}
+                className={`max-h-48 flex-1 resize-none overflow-y-auto ${INPUT}`}
               />
               <Button type="submit" disabled={!text.trim()}>
                 Send
@@ -505,6 +539,36 @@ export default function NewTask() {
                       <span className="block truncate text-sm font-medium">{v.label}</span>
                       <span className="block truncate text-xs text-muted-foreground">{v.note}</span>
                     </span>
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          <fieldset className="mt-4">
+            <legend className="text-sm font-medium text-foreground">
+              Call style <span className="font-normal text-muted-foreground">(optional)</span>
+            </legend>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Shape the agent’s personality. These affect tone only — the safety limits always hold.
+            </p>
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {CALL_STYLES.map((s) => {
+                const on = styleToggles.includes(s.id);
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => toggleStyle(s.id)}
+                    className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${FOCUS} ${
+                      on
+                        ? "border-primary bg-primary/10"
+                        : "border-border/70 bg-card/40 hover:border-primary/40"
+                    }`}
+                  >
+                    <span className="block text-sm font-medium">{s.label}</span>
+                    <span className="block text-xs text-muted-foreground">{s.note}</span>
                   </button>
                 );
               })}
