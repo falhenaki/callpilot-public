@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Volume2 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAccount } from "../account/AccountContext";
 import { useAuth } from "../auth/AuthContext";
@@ -81,6 +82,26 @@ export default function NewTask() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const lastSent = useRef<IntakeTurn[] | null>(null);
+  const previewRef = useRef<HTMLAudioElement | null>(null);
+  const [previewing, setPreviewing] = useState<string | null>(null);
+
+  // Pick a voice and play its one-line greeting so the user hears it. Restarts
+  // if the same card is tapped again; stops any clip already playing.
+  const selectVoice = (id: string, preview: string) => {
+    setVoiceId(id);
+    let audio = previewRef.current;
+    if (!audio) {
+      audio = new Audio();
+      audio.onended = () => setPreviewing(null);
+      audio.onerror = () => setPreviewing(null);
+      previewRef.current = audio;
+    }
+    audio.pause();
+    audio.src = preview;
+    audio.currentTime = 0;
+    setPreviewing(id);
+    void audio.play().catch(() => setPreviewing(null));
+  };
 
   const done = !!(current?.done && current.task);
 
@@ -99,6 +120,9 @@ export default function NewTask() {
       inputRef.current?.focus();
     }
   }, [loading, done, current]);
+
+  // Stop any voice preview when leaving the page.
+  useEffect(() => () => previewRef.current?.pause(), []);
 
   // Grow the answer textarea to fit its content (and shrink back when cleared).
   useEffect(() => {
@@ -171,6 +195,8 @@ export default function NewTask() {
     setBillingBlock(null);
     setVoiceId(DEFAULT_VOICE_ID);
     setStyleToggles([]);
+    previewRef.current?.pause();
+    setPreviewing(null);
   };
 
   const toggle = (opt: string) =>
@@ -512,16 +538,18 @@ export default function NewTask() {
 
           <fieldset className="mt-4">
             <legend className="text-sm font-medium text-foreground">Assistant voice</legend>
+            <p className="mt-1 text-xs text-muted-foreground">Pick a voice to hear a quick greeting.</p>
             <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
               {VOICES.map((v) => {
                 const caller = callerForVoice(v.id || undefined);
                 const selected = voiceId === v.id;
+                const playing = previewing === v.id;
                 return (
                   <button
                     key={v.id}
                     type="button"
                     aria-pressed={selected}
-                    onClick={() => setVoiceId(v.id)}
+                    onClick={() => selectVoice(v.id, v.preview)}
                     className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors ${FOCUS} ${
                       selected
                         ? "border-primary bg-primary/10"
@@ -535,10 +563,15 @@ export default function NewTask() {
                       height={36}
                       className={`size-9 shrink-0 rounded-lg border object-cover ${selected ? "border-primary/60" : "border-border/70"}`}
                     />
-                    <span className="min-w-0">
+                    <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium">{v.label}</span>
                       <span className="block truncate text-xs text-muted-foreground">{v.note}</span>
                     </span>
+                    {playing ? (
+                      <SignalBars className="shrink-0 text-primary" />
+                    ) : (
+                      <Volume2 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    )}
                   </button>
                 );
               })}
