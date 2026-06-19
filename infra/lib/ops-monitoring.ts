@@ -96,7 +96,13 @@ export class OpsMonitoring extends Construct {
       const pattern = m.logErrorPattern ?? defaultPattern;
       if (pattern !== false) {
         const filter = new logs.MetricFilter(this, `${m.name}LogErrors`, {
-          logGroup: logs.LogGroup.fromLogGroupName(this, `${m.name}LogGroup`, logGroupName),
+          // Create the log group (CDK) so the metric filter deploys on a fresh account
+          // where the function has never run. Lambda logs into this same-named group.
+          logGroup: new logs.LogGroup(this, `${m.name}LogGroup`, {
+            logGroupName,
+            retention: logs.RetentionDays.ONE_MONTH,
+            removalPolicy: cdk.RemovalPolicy.DESTROY,
+          }),
           filterPattern: logs.FilterPattern.literal(pattern),
           metricNamespace: `Ops/${props.project}`,
           metricName: `${m.name}LogErrors`,
