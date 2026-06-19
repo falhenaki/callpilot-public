@@ -20,8 +20,8 @@ function identifyLogRocket(email: string | null, name: string | null) {
   try {
     const lr = (window as unknown as { LogRocket?: { identify: (id: string, traits?: Record<string, unknown>) => void } }).LogRocket;
     if (!lr) return;
-    if (email) lr.identify(email, { email, ...(name ? { name } : {}) });
-    else lr.identify("anonymous");
+    if (email) lr.identify("callpilot:" + email, { email, ...(name ? { name } : {}) });
+    else lr.identify("callpilot:anonymous");
   } catch {
     /* never let analytics break auth */
   }
