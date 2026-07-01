@@ -161,7 +161,7 @@ export default function Landing() {
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 aria-label="Describe the call you want handled"
-                placeholder="What should CallPilot handle?"
+                placeholder="e.g., Book a dentist appointment, Get 3 insurance quotes"
                 className="h-13 w-full rounded-xl border border-border/80 bg-card/60 pl-11 pr-4 text-sm text-foreground outline-none backdrop-blur-md transition-colors placeholder:text-muted-foreground focus-visible:border-primary/60 focus-visible:ring-[3px] focus-visible:ring-primary/25"
               />
             </div>
