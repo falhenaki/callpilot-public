@@ -133,6 +133,10 @@ export class CallPilotStack extends cdk.Stack {
       idTokenValidity: cdk.Duration.hours(8),
       accessTokenValidity: cdk.Duration.hours(8),
       refreshTokenValidity: cdk.Duration.days(30),
+      oAuth: {
+        callbackUrls: ["https://callpilot.example.com"],
+        logoutUrls: ["https://callpilot.example.com"],
+      },
     });
 
     const issuer = `https://cognito-idp.${this.region}.amazonaws.com/${userPool.userPoolId}`;
