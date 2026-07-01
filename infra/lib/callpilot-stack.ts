@@ -89,7 +89,6 @@ export class CallPilotStack extends cdk.Stack {
       selfSignUpEnabled: true,
       signInAliases: { email: true },
       autoVerify: { email: true },
-      // Branded sign-up verification email (warm/emerald CallPilot identity).
       userVerification: {
         emailStyle: cognito.VerificationEmailStyle.CODE,
         emailSubject: "Confirm your email — CallPilot",
@@ -127,6 +126,7 @@ export class CallPilotStack extends cdk.Stack {
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
       removalPolicy: cdk.RemovalPolicy.DESTROY, // dev/MVP
     });
+
     const userPoolClient = userPool.addClient("WebClient", {
       authFlows: { userSrp: true, userPassword: true },
       preventUserExistenceErrors: true,
@@ -292,6 +292,29 @@ export class CallPilotStack extends cdk.Stack {
       environment: { ...stripeEnv, STRIPE_WEBHOOK_SECRET: stripeWebhookSecret },
     });
 
+    // Cognito custom message trigger (Resend email delivery)
+    const cognitoCustomMessageFn = makeFn("CognitoCustomMessageFn", "cognitoCustomMessage.ts", {
+      timeout: cdk.Duration.seconds(10),
+      memorySize: 256,
+    });
+    cognitoCustomMessageFn.addToRolePolicy(
+      new cdk.aws_iam.PolicyStatement({
+        actions: ["ssm:GetParameter"],
+        resources: [`arn:aws:ssm:us-east-1:123456789012:parameter/callpilot/resend-api-key`],
+      }),
+    );
+    // Wire the Lambda to Cognito
+    const cfnUserPool = userPool.node.defaultChild as cdk.aws_cognito.CfnUserPool;
+    cfnUserPool.lambdaConfig = {
+      customMessage: cognitoCustomMessageFn.functionArn,
+    };
+    // Allow Cognito to invoke the Lambda
+    cognitoCustomMessageFn.addPermission("AllowCognito", {
+      principal: new cdk.aws_iam.ServicePrincipal("cognito-idp.amazonaws.com"),
+      action: "lambda:InvokeFunction",
+      sourceArn: userPool.userPoolArn,
+    });
+
     // Every-minute scheduled functions tolerate a couple of transient errors
     // per period so a single blip doesn't open a bug issue.
     const allFns: MonitoredFn[] = [
@@ -305,6 +328,7 @@ export class CallPilotStack extends cdk.Stack {
       { fn: intakeFn, name: "IntakeFn" },
       { fn: getCallAudioFn, name: "GetCallAudioFn" },
       { fn: cancelCallFn, name: "CancelCallFn" },
+      { fn: cognitoCustomMessageFn, name: "CognitoCustomMessageFn" },
       { fn: sweepCallsFn, name: "SweepCallsFn", errorsPerPeriod: 3, dlq: sweepDlq, scheduleRatePerHour: 60 },
       { fn: getMeFn, name: "GetMeFn" },
       { fn: updateProfileFn, name: "UpdateProfileFn" },
