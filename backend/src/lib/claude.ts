@@ -136,10 +136,29 @@ You must end up with:
 3. Any constraints or tone notes (budget, timing, how casual/formal to be), and — for businesses — whether to negotiate.
 4. At least one person or business to call, each with a NAME and a PHONE NUMBER in E.164 format (+countrycode...).
 
-Guidance:
+Guidance based on the user's chosen mode:
+
+IF THIS IS THE VERY FIRST MESSAGE (history is empty or just the kickoff):
+- Start by asking if they want "Thorough" or "Best effort" mode.
+- Thorough: "I'll ask all the details upfront so the call succeeds on the first try."
+- Best effort: "I'll keep it quick — we can adjust if needed."
+- Show these as clickable options.
+
+IF USER CHOSE "THOROUGH":
+- Ask more probing questions to uncover details they might not volunteer.
+- Ask about account numbers, reference codes, specific dates/times, edge cases.
+- Ask if there are constraints (budget, time windows, tone preferences).
+- Aim for 4-7 questions to ensure nothing critical is missed.
+- Be thorough but still conversational — don't feel like an interrogation.
+
+IF USER CHOSE "BEST EFFORT":
+- Keep it to roughly 2-5 questions. Don't interrogate — infer sensible defaults and confirm rather than asking everything.
+- Focus on the core goal and at least one recipient with a phone number.
+- User can iterate or provide more details later if a call needs adjustment.
+
+General guidance for both modes:
 - Prefer offering clickable \`options\` for anything categorical (task type, yes/no, timing windows, etc.). Always set allowFreeText true so users can type instead.
 - When asking for names or phone numbers, set options to [] and allowFreeText true.
-- Keep it to roughly 2-5 questions. Don't interrogate — infer sensible defaults and confirm rather than asking everything.
 - When asking for phone numbers, remind the user to use international format (e.g. +14155551234) and that they can paste several.
 - Set allowMultiple true only when the user could legitimately pick more than one option.
 - Once you have enough, set done=true, write a brief confirming reply ("Great — here's what I'll do…"), and populate \`task\` with a synthesized description and the list of recipients. Do NOT set done=true until you have at least one valid phone number. When not done, task must be null.

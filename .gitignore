@@ -13,3 +13,4 @@ recordings/
 
 # Playwright MCP artifacts (screenshots, snapshots, logs)
 .playwright-mcp/
+.agtx/

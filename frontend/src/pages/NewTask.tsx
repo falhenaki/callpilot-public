@@ -16,8 +16,20 @@ import { Aurora, SignalBars } from "@/components/Aurora";
 import { Button } from "@/components/ui/button";
 import type { IntakeResponse, IntakeTurn } from "../types";
 
-// Static first turn — shown instantly so we don't spend an LLM round-trip just
-// to greet. The backend takes over once the user answers.
+// Static first turn — ask user their preference before the main intake flow
+const MODE_SELECTION: IntakeResponse = {
+  reply: "How would you like to plan this call?",
+  done: false,
+  options: [
+    "Thorough — ask all the details so the call succeeds on the first try",
+    "Best effort — keep it quick, I can adjust if needed",
+  ],
+  allowMultiple: false,
+  allowFreeText: false,
+  task: null,
+};
+
+// Main greeting after mode is selected
 const FIRST_TURN: IntakeResponse = {
   reply: "Hi! I'm your CallPilot assistant — I can call a business or a person for you. What would you like handled?",
   done: false,
@@ -61,9 +73,9 @@ export default function NewTask() {
   const [regBusy, setRegBusy] = useState(false);
   const [regError, setRegError] = useState<string | null>(null);
   const [history, setHistory] = useState<IntakeTurn[]>([
-    { role: "assistant", content: FIRST_TURN.reply },
+    { role: "assistant", content: MODE_SELECTION.reply },
   ]);
-  const [current, setCurrent] = useState<IntakeResponse | null>(FIRST_TURN);
+  const [current, setCurrent] = useState<IntakeResponse | null>(MODE_SELECTION);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [text, setText] = useState("");
@@ -153,13 +165,16 @@ export default function NewTask() {
   };
 
   // Carry over a call the visitor described on the landing page (before signup):
-  // seed the intake with it so they continue right where they left off.
+  // seed the intake with it, skipping mode selection since they're continuing an existing flow.
   const draftSeeded = useRef(false);
   useEffect(() => {
     if (draftSeeded.current) return;
     draftSeeded.current = true;
     const d = takeDraft();
     if (d) {
+      // Skip mode selection for drafts — go straight to the main greeting
+      setHistory([{ role: "assistant", content: FIRST_TURN.reply }]);
+      setCurrent(FIRST_TURN);
       void send([
         { role: "assistant", content: FIRST_TURN.reply },
         { role: "user", content: d },
@@ -172,8 +187,8 @@ export default function NewTask() {
   };
 
   const startOver = () => {
-    setHistory([{ role: "assistant", content: FIRST_TURN.reply }]);
-    setCurrent(FIRST_TURN);
+    setHistory([{ role: "assistant", content: MODE_SELECTION.reply }]);
+    setCurrent(MODE_SELECTION);
     setSelected([]);
     setText("");
     setError(null);
