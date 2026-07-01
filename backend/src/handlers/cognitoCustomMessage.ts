@@ -54,7 +54,7 @@ async function sendViaResend(
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      from: "noreply@callpilot.example.com",
+      from: "noreply@example.com",
       to: toEmail,
       subject,
       html: htmlBody,
