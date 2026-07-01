@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import { CalendarClock, CreditCard, ListChecks, Plus, User } from "lucide-react";
+import { CalendarClock, CreditCard, ListChecks, Menu, Plus, User, X } from "lucide-react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { useState } from "react";
 import { useAccount } from "./account/AccountContext";
 import { useAuth } from "./auth/AuthContext";
 import type { Account } from "./types";
@@ -220,21 +221,58 @@ function MinutesMeter({ account }: { account: Account | null }) {
 /** Compact top bar for signed-in users on small screens (sidebar is desktop-only). */
 function MobileBar() {
   const { signOut } = useAuth();
+  const { pathname } = useLocation();
+  const [menuOpen, setMenuOpen] = useState(false);
+
   return (
-    <header className="glass sticky top-0 z-40 flex items-center justify-between border-b border-border px-4 py-3 md:hidden">
-      <Logo />
-      <div className="flex items-center gap-3">
-        <Button asChild size="sm">
-          <Link to="/new">
-            <Plus className="size-4" aria-hidden="true" />
-            New
-          </Link>
-        </Button>
-        <button onClick={signOut} className="text-sm text-muted-foreground hover:text-foreground">
-          Sign out
-        </button>
-      </div>
-    </header>
+    <>
+      <header className="glass sticky top-0 z-40 flex items-center justify-between border-b border-border px-4 py-3 md:hidden">
+        <Logo />
+        <div className="flex items-center gap-3">
+          <Button asChild size="sm">
+            <Link to="/new">
+              <Plus className="size-4" aria-hidden="true" />
+              New
+            </Link>
+          </Button>
+          <button onClick={() => setMenuOpen(!menuOpen)} className="p-1 text-muted-foreground hover:text-foreground">
+            {menuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+          </button>
+        </div>
+      </header>
+
+      {menuOpen && (
+        <nav className="glass border-b border-border md:hidden">
+          <div className="flex flex-col">
+            {NAV.map(({ to, label, icon: Icon }) => {
+              const active = to === "/" ? pathname === "/" : pathname.startsWith(to);
+              return (
+                <Link
+                  key={to}
+                  to={to}
+                  onClick={() => setMenuOpen(false)}
+                  className={cn(
+                    "flex items-center gap-2.5 border-l-4 px-4 py-3 text-sm transition-colors",
+                    active
+                      ? "border-l-primary bg-primary/10 font-medium text-foreground"
+                      : "border-l-transparent text-muted-foreground hover:bg-secondary/50 hover:text-foreground",
+                  )}
+                >
+                  <Icon className="size-4" aria-hidden="true" />
+                  {label}
+                </Link>
+              );
+            })}
+            <button
+              onClick={() => { signOut(); setMenuOpen(false); }}
+              className="border-l-4 border-l-transparent px-4 py-3 text-left text-sm text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
+            >
+              Sign out
+            </button>
+          </div>
+        </nav>
+      )}
+    </>
   );
 }
 
