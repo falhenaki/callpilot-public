@@ -21,7 +21,7 @@ const STEPS = ["Create account", "Verify email", "Start calling"];
 export default function Signup() {
   const { signIn } = useAuth();
   const navigate = useNavigate();
-  const [step, setStep] = useState<"register" | "confirm">("register");
+  const [step, setStep] = useState<"register" | "confirm" | "exists">("register");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -41,7 +41,12 @@ export default function Signup() {
       await cognito.signUp(email.trim(), password, name.trim());
       setStep("confirm");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not sign up");
+      const errMsg = err instanceof Error ? err.message : "Could not sign up";
+      if (errMsg.includes("already exists")) {
+        setStep("exists");
+      } else {
+        setError(errMsg);
+      }
     } finally {
       setBusy(false);
     }
@@ -73,7 +78,7 @@ export default function Signup() {
     }
   };
 
-  const activeStep = step === "register" ? 0 : 1;
+  const activeStep = step === "register" ? 0 : step === "confirm" ? 1 : 1;
 
   return (
     <div className="mx-auto grid max-w-4xl gap-10 py-8 lg:grid-cols-2 lg:items-center lg:gap-14">
@@ -189,7 +194,7 @@ export default function Signup() {
               2 calls free · card charged after 7 days · cancel anytime.
             </p>
           </form>
-        ) : (
+        ) : step === "confirm" ? (
           <form
             onSubmit={confirm}
             className="mt-4 space-y-4 rounded-2xl border border-border/70 bg-card/50 p-6 shadow-lg backdrop-blur-sm"
@@ -218,6 +223,38 @@ export default function Signup() {
               Resend code
             </button>
           </form>
+        ) : (
+          <div className="mt-4 space-y-4 rounded-2xl border border-border/70 bg-card/50 p-6 shadow-lg backdrop-blur-sm">
+            <h2 className="text-lg font-semibold tracking-tight">Account already exists</h2>
+            <p className="text-sm text-muted-foreground">
+              We found an account for <span className="font-medium text-foreground">{email}</span>.
+              Did you already sign up?
+            </p>
+            <div className="space-y-3">
+              <Button
+                onClick={() => {
+                  setError(null);
+                  setCode("");
+                  cognito.resendCode(email.trim()).then(() => {
+                    setStep("confirm");
+                  }).catch((err) => {
+                    setError(err instanceof Error ? err.message : "Could not resend code");
+                  });
+                }}
+                disabled={busy}
+                size="lg"
+                className="w-full"
+              >
+                {busy ? "Sending…" : "Resend verification code"}
+              </Button>
+              <Link
+                to="/login"
+                className="block text-center text-sm font-medium text-primary hover:underline"
+              >
+                Try logging in instead
+              </Link>
+            </div>
+          </div>
         )}
 
         <p className="mt-4 text-center text-sm text-muted-foreground">
