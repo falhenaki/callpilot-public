@@ -152,8 +152,8 @@ export default function Landing() {
 
           <form
             onSubmit={startDraft}
-            className="mx-auto mt-9 flex max-w-xl flex-col gap-2.5 animate-rise sm:flex-row"
-            style={{ animationDelay: "0.16s" }}
+            className="mx-auto mt-7 flex max-w-xl flex-col gap-2.5 animate-rise sm:flex-row"
+            style={{ animationDelay: "0.1s" }}
           >
             <div className="relative flex-1">
               <PhoneCall className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
@@ -170,7 +170,7 @@ export default function Landing() {
               <ArrowRight className="size-4" aria-hidden />
             </Button>
           </form>
-          <p className="mt-4 text-xs text-muted-foreground animate-rise" style={{ animationDelay: "0.22s" }}>
+          <p className="mt-3 text-xs text-muted-foreground animate-rise" style={{ animationDelay: "0.16s" }}>
             Start typing — no signup yet. 2 calls free, then $19/mo after 7 days ·{" "}
             <Link to="/pricing" className="text-foreground/80 underline-offset-4 hover:text-foreground hover:underline">
               see pricing
@@ -179,8 +179,8 @@ export default function Landing() {
 
           {/* Floating telemetry — the deck is alive. */}
           <div
-            className="mx-auto mt-12 flex max-w-lg flex-wrap items-center justify-center gap-x-7 gap-y-3 text-xs text-muted-foreground animate-rise"
-            style={{ animationDelay: "0.3s" }}
+            className="mx-auto mt-10 flex max-w-lg flex-wrap items-center justify-center gap-x-7 gap-y-3 text-xs text-muted-foreground animate-rise"
+            style={{ animationDelay: "0.22s" }}
           >
             <Stat value="3" label="calls in parallel" />
             <span className="hidden h-4 w-px bg-border sm:block" />
