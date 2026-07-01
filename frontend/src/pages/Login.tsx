@@ -10,17 +10,25 @@ export default function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setUnconfirmed(false);
     setBusy(true);
     try {
       await signIn(email.trim(), password);
       navigate("/");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not sign in");
+      const errMsg = err instanceof Error ? err.message : "Could not sign in";
+      if (errMsg.includes("not confirmed") || errMsg.includes("UserNotConfirmed")) {
+        setUnconfirmed(true);
+        setError(null);
+      } else {
+        setError(errMsg);
+      }
       setBusy(false);
     }
   };
@@ -33,24 +41,47 @@ export default function Login() {
         <h1 className="mt-2 text-3xl font-bold tracking-tight">Welcome back</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">Pick up right where you left off.</p>
 
-        <form onSubmit={submit} className="mt-7 space-y-4">
-          <Field label="Email" type="email" value={email} onChange={setEmail} autoComplete="email" />
-          <Field
-            label="Password"
-            type="password"
-            value={password}
-            onChange={setPassword}
-            autoComplete="current-password"
-          />
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
+        {unconfirmed ? (
+          <div className="mt-7 space-y-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4">
+            <p className="text-sm font-medium text-foreground">Confirm your email first</p>
+            <p className="text-sm text-muted-foreground">
+              We sent a confirmation code to <span className="font-medium text-foreground">{email}</span>. Check your email and confirm your account to sign in.
             </p>
-          )}
-          <Button type="submit" disabled={busy} className="w-full">
-            {busy ? "Signing in…" : "Sign in"}
-          </Button>
-        </form>
+            <div className="space-y-2">
+              <Link
+                to="/signup"
+                className="block rounded-lg border border-border/70 bg-card/50 px-4 py-2 text-center text-sm font-medium transition-colors hover:bg-card"
+              >
+                Enter confirmation code
+              </Link>
+              <button
+                onClick={() => setUnconfirmed(false)}
+                className="w-full text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              >
+                Back to sign in
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={submit} className="mt-7 space-y-4">
+            <Field label="Email" type="email" value={email} onChange={setEmail} autoComplete="email" />
+            <Field
+              label="Password"
+              type="password"
+              value={password}
+              onChange={setPassword}
+              autoComplete="current-password"
+            />
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            <Button type="submit" disabled={busy} className="w-full">
+              {busy ? "Signing in…" : "Sign in"}
+            </Button>
+          </form>
+        )}
       </div>
 
       <p className="mt-5 text-center text-sm text-muted-foreground">
