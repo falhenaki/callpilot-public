@@ -78,7 +78,7 @@ export class OpsMonitoring extends Construct {
         alarmDescription: describe(m.name, "errors", logGroupName),
         metric: m.fn.metricErrors({ period: cdk.Duration.minutes(5), statistic: "Sum" }),
         threshold,
-        evaluationPeriods: 1,
+        evaluationPeriods: 2,
         comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
         treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
       }).addAlarmAction(alert);
@@ -113,7 +113,7 @@ export class OpsMonitoring extends Construct {
           alarmDescription: describe(m.name, "log-errors", logGroupName),
           metric: filter.metric({ period: cdk.Duration.minutes(5), statistic: "Sum" }),
           threshold,
-          evaluationPeriods: 1,
+          evaluationPeriods: 2,
           comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
           treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
         }).addAlarmAction(alert);
