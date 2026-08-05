@@ -3,17 +3,43 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 const BASE_URL = "https://api.elevenlabs.io";
 
 /**
- * Curated voices. Arabic always uses Sara via the agent's `ar` language preset
- * (so picking a voice mainly applies to English calls); Mark is the English
- * default on the agent. Keep in sync with the agent config.
+ * Curated voices, all present in the ElevenLabs workspace. Defaults when no
+ * voice is picked: English calls use the agent's default voice (Brian); Arabic
+ * calls use the agent's `ar` language preset (Sara). An explicitly chosen voice
+ * is passed as a per-call `tts.voice_id` override, which replaces the default /
+ * preset voice. Keep in sync with the agent config.
  */
-export const VOICES: { id: string; label: string }[] = [
-  { id: "gPPH6SLdL8XSX6GNJ40G", label: "Brian — English, male (natural)" },
-  { id: "AVxixRiQaPENWadYo6VD", label: "Sara — Saudi Arabic, female" },
+export const VOICES: { id: string; label: string; lang: "en" | "ar" }[] = [
+  { id: "gPPH6SLdL8XSX6GNJ40G", label: "Brian — English, male (natural, default)", lang: "en" },
+  { id: "AVxixRiQaPENWadYo6VD", label: "Sara — Saudi Arabic, female (default for Arabic)", lang: "ar" },
+  { id: "8KMBeKnOSHXjLqGuWsAE", label: "Sultan — Saudi Arabic, male (warm, wise)", lang: "ar" },
+  { id: "MI88rOZjXbH22N8KHXUo", label: "Ali — Saudi Arabic, male (calm, deep)", lang: "ar" },
+  { id: "LCDnCIYLTaVg7otERNkl", label: "Mohammad — Saudi Arabic, male (calm, clear)", lang: "ar" },
+  { id: "aMmeBf0lzDYlouyfqNjh", label: "Maryam — Saudi Arabic, female (calm, warm)", lang: "ar" },
+  { id: "3GgICclK01zog9nyLmX1", label: "Hanan — Gulf Arabic, female (polished, commanding)", lang: "ar" },
+  { id: "ZBf5V86GjdTx6Sdsex5C", label: "Samira — Gulf Arabic, female (rich, commanding)", lang: "ar" },
+  { id: "isQLuoVuANx6FjDxyasX", label: "Noura — Gulf Arabic, female (soft, polished)", lang: "ar" },
+  { id: "ulJ49j1YlxrYnPoj5o12", label: "Lama — Gulf Arabic, female (soft, emotional)", lang: "ar" },
 ];
 
 export function isValidVoiceId(voiceId: string): boolean {
   return VOICES.some((v) => v.id === voiceId);
+}
+
+/**
+ * Resolve the effective per-call voice override for a task: the chosen voice
+ * must exist AND match the call language, otherwise fall back to the language's
+ * default (undefined → agent default for en, `ar` preset for ar). This is what
+ * keeps a stale/mismatched client selection (e.g. the web UI's default English
+ * voice on an Arabic call) from overriding the Arabic preset.
+ */
+export function resolveVoiceForLanguage(
+  voiceId: string | undefined,
+  language: string,
+): string | undefined {
+  if (!voiceId) return undefined;
+  const voice = VOICES.find((v) => v.id === voiceId);
+  return voice && voice.lang === language ? voice.id : undefined;
 }
 
 /**

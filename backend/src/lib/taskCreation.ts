@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { getOrCreateAccount, maxBusinessesPerTask, secondsRemaining } from "./accounts";
 import { putCall, putTask } from "./ddb";
-import { isValidLanguage, isValidVoiceId } from "./elevenlabs";
+import { isValidLanguage, resolveVoiceForLanguage } from "./elevenlabs";
 import { isEuRegulatedNumber } from "./compliance";
 import { CALL_STYLE_TOGGLES, type Business, type Call, type CallStyleToggle, type Task } from "./types";
 
@@ -57,8 +57,10 @@ export async function createAndPlanTask(input: CreateTaskInput): Promise<Task> {
     );
   }
 
-  const voiceId = input.voiceId && isValidVoiceId(input.voiceId) ? input.voiceId : undefined;
   const language = input.language && isValidLanguage(input.language) ? input.language : "en";
+  // Only keep a voice that exists and matches the language; otherwise the
+  // language default applies (agent default for en, `ar` preset for ar).
+  const voiceId = resolveVoiceForLanguage(input.voiceId, language);
   // Keep only recognized toggles, de-duplicated.
   const styleSet = new Set(
     (input.style ?? []).filter((s): s is CallStyleToggle => CALL_STYLE_TOGGLES.includes(s)),

@@ -45,16 +45,15 @@ export async function launchTaskCalls(task: Task): Promise<void> {
   let launched = 0;
   for (const call of pending) {
     try {
-      // Arabic calls are served by the agent's `ar` language preset (Saudi
-      // "Sultan" voice + multilingual model). A per-call voice override would
-      // replace the preset's voice, so only pass the task's voice for languages
-      // that don't have a preset of their own.
-      const usesLanguagePreset = task.language === "ar";
+      // task.voiceId is already language-matched at creation time
+      // (resolveVoiceForLanguage). When unset, the agent's defaults apply:
+      // Brian for English, the `ar` language preset (Sara) for Arabic. When
+      // set, the per-call override replaces the default/preset voice.
       const { conversationId, callSid } = await startOutboundCall({
         toNumber: call.phoneNumber,
         prompt: substitute(task.plan.agentPrompt, call.businessName),
         firstMessage: substitute(task.plan.firstMessage, call.businessName),
-        voiceId: usesLanguagePreset ? undefined : task.voiceId,
+        voiceId: task.voiceId,
         language: task.language,
       });
       await updateCall(task.taskId, call.callId, {

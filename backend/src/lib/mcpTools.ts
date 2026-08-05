@@ -11,7 +11,7 @@ import type { AuthIdentity } from "./auth";
 import { CallNotFoundError, cancelCallForUser } from "./cancel";
 import { isValidCron, nextCronRun } from "./cron";
 import { deleteSchedule, getSchedule, listSchedulesForUser, listTasksForUser, putSchedule } from "./ddb";
-import { LANGUAGES, VOICES } from "./elevenlabs";
+import { isValidVoiceId, LANGUAGES, VOICES } from "./elevenlabs";
 import { normalizeBusinesses, validateTaskInput } from "../handlers/createTask";
 import { createAndPlanTask, FeatureError, QuotaError } from "./taskCreation";
 import { getTaskBundle, TaskForbiddenError, TaskNotFoundError } from "./taskRead";
@@ -41,6 +41,39 @@ const styleInput = z
   .describe(
     "Optional tone toggles. 'disclose' makes the agent say it's an AI (auto-forced for EU numbers).",
   );
+
+const voiceCatalog = (["en", "ar"] as const)
+  .map(
+    (lang) =>
+      `${lang}: ${VOICES.filter((v) => v.lang === lang)
+        .map((v) => `${v.id} = ${v.label}`)
+        .join("; ")}`,
+  )
+  .join(". ");
+
+const voiceInput = z
+  .string()
+  .optional()
+  .describe(
+    "Optional ElevenLabs voice override — must match the call language, else the " +
+      `language default is used. ${voiceCatalog}`,
+  );
+
+/** Reject unknown or language-mismatched voice picks with the full catalog. */
+function voiceInputError(voiceId: string | undefined, language: string | undefined): string | null {
+  if (!voiceId) return null;
+  if (!isValidVoiceId(voiceId)) {
+    return `Unknown voice_id "${voiceId}". Available voices — ${voiceCatalog}`;
+  }
+  const voice = VOICES.find((v) => v.id === voiceId);
+  if (voice && voice.lang !== (language ?? "en")) {
+    return (
+      `Voice "${voice.label}" is a ${voice.lang} voice but the call language is ` +
+      `${language ?? "en"}. Pick a matching voice — ${voiceCatalog}`
+    );
+  }
+  return null;
+}
 
 function taskStatusHint(status: Task["status"]): string {
   switch (status) {
@@ -105,14 +138,14 @@ export function buildMcpServer(identity: AuthIdentity): McpServer {
         "to poll with get_task (wait at least 60 seconds between checks). Costs the user call " +
         "minutes. Free/Starter plans call 1 number per task, Pro up to 5, Scale up to 10. " +
         `Languages: ${LANGUAGES.map((l) => `${l.code} (${l.label})`).join(", ")}. ` +
-        `Voices: ${VOICES.map((v) => `${v.id} = ${v.label}`).join("; ")}.`,
+        "Arabic calls speak Saudi dialect; see voice_id for the voice lineup.",
       inputSchema: {
         description: z
           .string()
           .describe("What to accomplish on the call(s), e.g. \"Ask if they have a table for 4 tonight at 8pm and how much the tasting menu costs\""),
         businesses: z.array(businessInput).min(1).max(10),
         language: z.enum(["en", "ar"]).optional().describe("Call language (default en)"),
-        voice_id: z.string().optional().describe("Optional ElevenLabs voice override"),
+        voice_id: voiceInput,
         context: z
           .string()
           .optional()
@@ -132,6 +165,8 @@ export function buildMcpServer(identity: AuthIdentity): McpServer {
       }));
       const error = validateTaskInput({ description: args.description, businesses });
       if (error) return errText(error);
+      const voiceError = voiceInputError(args.voice_id, args.language);
+      if (voiceError) return errText(voiceError);
       try {
         const task = await createAndPlanTask({
           userId,
@@ -333,7 +368,7 @@ export function buildMcpServer(identity: AuthIdentity): McpServer {
         description: z.string().describe("What to accomplish on each run's call(s)"),
         businesses: z.array(businessInput).min(1).max(10),
         language: z.enum(["en", "ar"]).optional(),
-        voice_id: z.string().optional(),
+        voice_id: voiceInput,
         context: z.string().optional(),
         style: styleInput,
         recurrence: z.enum(["once", "cron"]),
@@ -362,6 +397,8 @@ export function buildMcpServer(identity: AuthIdentity): McpServer {
       }));
       const taskError = validateTaskInput({ description: args.description, businesses });
       if (taskError) return errText(taskError);
+      const voiceError = voiceInputError(args.voice_id, args.language);
+      if (voiceError) return errText(voiceError);
 
       const recurrence: Recurrence = args.recurrence === "cron" ? "cron" : "once";
       let nextRunAt: string;
