@@ -320,6 +320,22 @@ export class CallPilotStack extends cdk.Stack {
       }),
     );
 
+    // The MCP endpoint. Verifies Cognito access tokens in-Lambda (no gateway
+    // authorizer — see backend/src/handlers/mcp.ts) and serves every tool, so
+    // it needs the union of the task-read, task-create and cancel envs.
+    const mcpFn = makeFn("McpFn", "mcp.ts", {
+      environment: {
+        USER_POOL_ID: userPool.userPoolId,
+        COGNITO_DOMAIN_BASE: authDomain.baseUrl(),
+        APP_URL: "https://callpilot.example.com",
+        ELEVENLABS_API_KEY: elevenLabsApiKey,
+        TWILIO_ACCOUNT_SID: twilioAccountSid,
+        TWILIO_AUTH_TOKEN: twilioAuthToken,
+        PLAN_FUNCTION_NAME: planFn.functionName,
+        REPORT_FUNCTION_NAME: reportFn.functionName,
+      },
+    });
+
     // Cognito custom message trigger (Resend email delivery)
     const cognitoCustomMessageFn = makeFn("CognitoCustomMessageFn", "cognitoCustomMessage.ts", {
       timeout: cdk.Duration.seconds(10),
@@ -368,8 +384,9 @@ export class CallPilotStack extends cdk.Stack {
       { fn: listSchedulesFn, name: "ListSchedulesFn" },
       { fn: deleteScheduleFn, name: "DeleteScheduleFn" },
       { fn: runSchedulesFn, name: "RunSchedulesFn", errorsPerPeriod: 3, dlq: scheduleTickDlq, scheduleRatePerHour: 60 },
-      // logErrorPattern off until the log group exists (first invocations).
+      // logErrorPattern off until the log groups exist (first invocations).
       { fn: mcpAuthFn, name: "McpAuthFn", logErrorPattern: false },
+      { fn: mcpFn, name: "McpFn", logErrorPattern: false },
     ];
     for (const { fn } of allFns) {
       table.grantReadWriteData(fn);
@@ -388,6 +405,8 @@ export class CallPilotStack extends cdk.Stack {
     reportFn.grantInvoke(getTaskFn);
     reportFn.grantInvoke(sweepCallsFn);
     reportFn.grantInvoke(cancelCallFn);
+    planFn.grantInvoke(mcpFn);
+    reportFn.grantInvoke(mcpFn);
 
     // ── HTTP API ─────────────────────────────────────────────────────────
     const api = new apigwv2.HttpApi(this, "Api", {
@@ -453,6 +472,13 @@ export class CallPilotStack extends cdk.Stack {
       methods: [apigwv2.HttpMethod.POST],
       integration: mcpAuthInt,
     });
+    // GET/DELETE are routed too so the SDK can answer spec-correct 405s
+    // (stateless server — no SSE stream, no sessions).
+    api.addRoutes({
+      path: "/mcp",
+      methods: [apigwv2.HttpMethod.POST, apigwv2.HttpMethod.GET, apigwv2.HttpMethod.DELETE],
+      integration: new HttpLambdaIntegration("McpInt", mcpFn),
+    });
 
     // Throttle the whole API (protects the public /intake endpoint from abuse).
     const defaultStage = api.defaultStage?.node.defaultChild as apigwv2.CfnStage | undefined;
@@ -506,5 +532,6 @@ export class CallPilotStack extends cdk.Stack {
     new cdk.CfnOutput(this, "UserPoolId", { value: userPool.userPoolId });
     new cdk.CfnOutput(this, "UserPoolClientId", { value: userPoolClient.userPoolClientId });
     new cdk.CfnOutput(this, "CognitoHostedDomain", { value: authDomain.baseUrl() });
+    new cdk.CfnOutput(this, "McpUrl", { value: `${api.apiEndpoint}/mcp` });
   }
 }
