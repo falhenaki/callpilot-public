@@ -448,7 +448,7 @@ export class CallPilotStack extends cdk.Stack {
     ]) {
       api.addRoutes({ path: p, methods: [apigwv2.HttpMethod.GET], integration: mcpAuthInt });
     }
-    api.addRoutes({
+    const registerRoutes = api.addRoutes({
       path: "/oauth/register",
       methods: [apigwv2.HttpMethod.POST],
       integration: mcpAuthInt,
@@ -457,6 +457,9 @@ export class CallPilotStack extends cdk.Stack {
     // Throttle the whole API (protects the public /intake endpoint from abuse).
     const defaultStage = api.defaultStage?.node.defaultChild as apigwv2.CfnStage | undefined;
     if (defaultStage) {
+      // Per-route settings 404 the stage update if applied before the route
+      // exists — CFN has no implicit Stage→Route dependency.
+      for (const r of registerRoutes) defaultStage.node.addDependency(r);
       defaultStage.defaultRouteSettings = {
         throttlingRateLimit: 10,
         throttlingBurstLimit: 20,
