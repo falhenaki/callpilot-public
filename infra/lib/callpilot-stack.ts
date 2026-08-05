@@ -463,7 +463,8 @@ export class CallPilotStack extends cdk.Stack {
       };
       defaultStage.routeSettings = {
         // Registration creates Cognito app clients — keep it slow.
-        "POST /oauth/register": { throttlingRateLimit: 1, throttlingBurstLimit: 5 },
+        // Raw CFN JSON (untyped map) — keys must be PascalCase, unlike defaultRouteSettings.
+        "POST /oauth/register": { ThrottlingRateLimit: 1, ThrottlingBurstLimit: 5 },
       };
     }
 
