@@ -139,6 +139,14 @@ export class CallPilotStack extends cdk.Stack {
       },
     });
 
+    // Hosted sign-in domain for the MCP OAuth flow (web app uses the SPA's own
+    // login UI; this domain only serves /oauth2/* for MCP connectors). The
+    // prefix is unique across ALL AWS accounts in the region — "callpilot-auth"
+    // was already taken elsewhere.
+    const authDomain = userPool.addDomain("AuthDomain", {
+      cognitoDomain: { domainPrefix: "callpilot-login" },
+    });
+
     const issuer = `https://cognito-idp.${this.region}.amazonaws.com/${userPool.userPoolId}`;
     const authorizer = new HttpJwtAuthorizer("JwtAuthorizer", issuer, {
       jwtAudience: [userPoolClient.userPoolClientId],
@@ -296,6 +304,22 @@ export class CallPilotStack extends cdk.Stack {
       environment: { ...stripeEnv, STRIPE_WEBHOOK_SECRET: stripeWebhookSecret },
     });
 
+    // OAuth discovery + RFC 7591 dynamic client registration for MCP clients.
+    // Mints real Cognito app clients, so it needs CreateUserPoolClient.
+    const mcpAuthFn = makeFn("McpAuthFn", "mcpAuth.ts", {
+      memorySize: 256,
+      environment: {
+        USER_POOL_ID: userPool.userPoolId,
+        COGNITO_DOMAIN_BASE: authDomain.baseUrl(),
+      },
+    });
+    mcpAuthFn.addToRolePolicy(
+      new cdk.aws_iam.PolicyStatement({
+        actions: ["cognito-idp:CreateUserPoolClient"],
+        resources: [userPool.userPoolArn],
+      }),
+    );
+
     // Cognito custom message trigger (Resend email delivery)
     const cognitoCustomMessageFn = makeFn("CognitoCustomMessageFn", "cognitoCustomMessage.ts", {
       timeout: cdk.Duration.seconds(10),
@@ -344,6 +368,8 @@ export class CallPilotStack extends cdk.Stack {
       { fn: listSchedulesFn, name: "ListSchedulesFn" },
       { fn: deleteScheduleFn, name: "DeleteScheduleFn" },
       { fn: runSchedulesFn, name: "RunSchedulesFn", errorsPerPeriod: 3, dlq: scheduleTickDlq, scheduleRatePerHour: 60 },
+      // logErrorPattern off until the log group exists (first invocations).
+      { fn: mcpAuthFn, name: "McpAuthFn", logErrorPattern: false },
     ];
     for (const { fn } of allFns) {
       table.grantReadWriteData(fn);
@@ -370,6 +396,8 @@ export class CallPilotStack extends cdk.Stack {
         allowOrigins: ["*"],
         allowMethods: [apigwv2.CorsHttpMethod.ANY],
         allowHeaders: ["*"],
+        // Browser-based MCP clients (e.g. MCP Inspector) read these.
+        exposeHeaders: ["mcp-session-id", "mcp-protocol-version"],
       },
     });
 
@@ -407,12 +435,35 @@ export class CallPilotStack extends cdk.Stack {
       integration: new HttpLambdaIntegration("IntakeInt", intakeFn),
     });
 
+    // OAuth discovery + dynamic client registration for MCP connectors. All
+    // public by design: the well-known docs are metadata, and /oauth/register
+    // is throttled hard below (it mints Cognito app clients).
+    const mcpAuthInt = new HttpLambdaIntegration("McpAuthInt", mcpAuthFn);
+    for (const p of [
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-protected-resource/{proxy+}",
+      "/.well-known/oauth-authorization-server",
+      "/.well-known/oauth-authorization-server/{proxy+}",
+      "/.well-known/openid-configuration",
+    ]) {
+      api.addRoutes({ path: p, methods: [apigwv2.HttpMethod.GET], integration: mcpAuthInt });
+    }
+    api.addRoutes({
+      path: "/oauth/register",
+      methods: [apigwv2.HttpMethod.POST],
+      integration: mcpAuthInt,
+    });
+
     // Throttle the whole API (protects the public /intake endpoint from abuse).
     const defaultStage = api.defaultStage?.node.defaultChild as apigwv2.CfnStage | undefined;
     if (defaultStage) {
       defaultStage.defaultRouteSettings = {
         throttlingRateLimit: 10,
         throttlingBurstLimit: 20,
+      };
+      defaultStage.routeSettings = {
+        // Registration creates Cognito app clients — keep it slow.
+        "POST /oauth/register": { throttlingRateLimit: 1, throttlingBurstLimit: 5 },
       };
     }
 
@@ -450,5 +501,6 @@ export class CallPilotStack extends cdk.Stack {
     new cdk.CfnOutput(this, "WebUrl", { value: appUrl });
     new cdk.CfnOutput(this, "UserPoolId", { value: userPool.userPoolId });
     new cdk.CfnOutput(this, "UserPoolClientId", { value: userPoolClient.userPoolClientId });
+    new cdk.CfnOutput(this, "CognitoHostedDomain", { value: authDomain.baseUrl() });
   }
 }
