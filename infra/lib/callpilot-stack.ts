@@ -384,9 +384,8 @@ export class CallPilotStack extends cdk.Stack {
       { fn: listSchedulesFn, name: "ListSchedulesFn" },
       { fn: deleteScheduleFn, name: "DeleteScheduleFn" },
       { fn: runSchedulesFn, name: "RunSchedulesFn", errorsPerPeriod: 3, dlq: scheduleTickDlq, scheduleRatePerHour: 60 },
-      // logErrorPattern off until the log groups exist (first invocations).
-      { fn: mcpAuthFn, name: "McpAuthFn", logErrorPattern: false },
-      { fn: mcpFn, name: "McpFn", logErrorPattern: false },
+      { fn: mcpAuthFn, name: "McpAuthFn" },
+      { fn: mcpFn, name: "McpFn" },
     ];
     for (const { fn } of allFns) {
       table.grantReadWriteData(fn);

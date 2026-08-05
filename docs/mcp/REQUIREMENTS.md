@@ -102,12 +102,20 @@ All tools operate as the authenticated user and reuse the shared backend lib —
     dedupe + the 500 cap bound growth.
 
 ## Verification
-- PR 1: curl the three well-known docs; register → client id, re-register →
-  same id, bad redirect → 400; manual hosted-UI PKCE round-trip with a
-  tier-`none` test account; decoded token has `token_use: "access"`.
-- PR 2: MCP Inspector full OAuth dance (tools/list, get_account,
-  create_call_task → actionable 402); bare `/mcp` POST → 401 +
-  `WWW-Authenticate`; Claude Code `claude mcp add --transport http`; claude.ai
-  custom connector; web-app regression smoke (task detail, cancel).
-- Final: one real 1-number task on a comped account — create, cancel mid-call,
-  poll to completion.
+- PR 1: ✅ curl the three well-known docs (2026-08-05: all 200; issuer +
+  `registration_endpoint` + PKCE S256 correct); ✅ register → client id,
+  re-register → same id (dedupe), bad redirect → 400. ⏳ manual hosted-UI PKCE
+  round-trip with a tier-`none` test account; decoded token has
+  `token_use: "access"`.
+- PR 2: ✅ bare `/mcp` POST → 401 + `WWW-Authenticate` with
+  `resource_metadata` (2026-08-05). ⏳ MCP Inspector full OAuth dance
+  (tools/list, get_account, create_call_task → actionable 402); Claude Code
+  `claude mcp add --transport http`; claude.ai custom connector; web-app
+  regression smoke (task detail, cancel).
+- Final: ⏳ one real 1-number task on a comped account — create, cancel
+  mid-call, poll to completion.
+
+Deploy history note: v1 landed as #19 (OAuth) + #22 (server+tools, replaces
+auto-closed #20) + #21 (Connect page), plus deploy fixes #24/#25 — per-route
+`RouteSettings` needs PascalCase keys AND an explicit Stage→Route CFN
+dependency (see `internal notes`).
