@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CalendarClock, CreditCard, ListChecks, Menu, Plus, User, X } from "lucide-react";
+import { CalendarClock, CreditCard, ListChecks, Menu, Plug, Plus, User, X } from "lucide-react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useState } from "react";
 import { useAccount } from "./account/AccountContext";
@@ -15,6 +15,7 @@ import Blog from "./pages/Blog";
 import BlogPost from "./pages/BlogPost";
 import Careers from "./pages/Careers";
 import Company from "./pages/Company";
+import ConnectAI from "./pages/ConnectAI";
 import Landing from "./pages/Landing";
 import Legal from "./pages/Legal";
 import Login from "./pages/Login";
@@ -49,6 +50,7 @@ export default function App() {
               <Route path="/schedules" element={<Schedules />} />
               <Route path="/billing" element={<Billing />} />
               <Route path="/profile" element={<Profile />} />
+              <Route path="/connect" element={<ConnectAI />} />
               <Route path="/pricing" element={<Pricing />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
@@ -95,6 +97,7 @@ const NAV = [
   { to: "/", label: "Tasks", icon: ListChecks },
   { to: "/schedules", label: "Schedules", icon: CalendarClock },
   { to: "/billing", label: "Billing", icon: CreditCard },
+  { to: "/connect", label: "Connect AI", icon: Plug },
   { to: "/profile", label: "Profile", icon: User },
 ];
 
