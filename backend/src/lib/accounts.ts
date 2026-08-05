@@ -12,7 +12,7 @@ const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
   marshallOptions: { removeUndefinedValues: true },
 });
 
-export type Tier = "none" | "starter" | "pro" | "scale" | "comped";
+export type Tier = "none" | "trial" | "starter" | "pro" | "scale" | "comped";
 
 export interface Account {
   userId: string;
@@ -62,6 +62,7 @@ export const STARTER_TRIAL_SECONDS = 10 * 60;
 
 export const TIER_SECONDS: Record<Tier, number> = {
   none: 0,
+  trial: 60 * 60, // default trial-code grant; the actual grant comes from the promo item
   starter: 60 * 60, //  60 min
   pro: 180 * 60, //    180 min
   scale: 800 * 60, //  800 min

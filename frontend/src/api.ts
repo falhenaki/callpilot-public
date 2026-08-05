@@ -109,7 +109,7 @@ export const api = {
     request<{ url: string }>("/billing/checkout", { method: "POST", body: JSON.stringify({ tier }) }),
   portal: () => request<{ url: string }>("/billing/portal", { method: "POST" }),
   redeemPromo: (code: string) =>
-    request<{ ok: boolean; tier: string }>("/billing/promo", {
+    request<{ ok: boolean; tier: string; grantedMinutes?: number }>("/billing/promo", {
       method: "POST",
       body: JSON.stringify({ code }),
     }),

@@ -6,6 +6,12 @@ import type {
 import { getOrCreateAccount, setSubscription, TIER_SECONDS } from "../lib/accounts";
 import { getIdentity, UnauthorizedError } from "../lib/auth";
 import { badRequest, json, parseBody, serverError, unauthorized } from "../lib/http";
+import {
+  getPromoCode,
+  PromoAlreadyRedeemedError,
+  PromoExhaustedError,
+  redeemPromoCode,
+} from "../lib/promos";
 
 interface PromoRequest {
   code?: string;
@@ -18,8 +24,11 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 /**
- * POST /billing/promo — redeem the admin comp code to bypass payment.
- * The code lives in ADMIN_PROMO_CODE (never returned to clients).
+ * POST /billing/promo — redeem a code. Two kinds:
+ * - the admin comp code (env ADMIN_PROMO_CODE, never returned to clients),
+ *   which fully comps the account;
+ * - trial promo codes (DDB items minted with scripts/create-promo.mjs), which
+ *   grant a limited bundle of call minutes to accounts without a plan.
  */
 export async function handler(
   event: APIGatewayProxyEventV2WithJWTAuthorizer,
@@ -37,19 +46,57 @@ export async function handler(
     const provided = body.code?.trim() ?? "";
     const expected = process.env.ADMIN_PROMO_CODE ?? "";
     if (!provided) return badRequest("Enter a code");
-    if (!expected || !safeEqual(provided, expected)) {
-      return json(403, { error: "That code isn't valid." });
+
+    if (expected && safeEqual(provided, expected)) {
+      await getOrCreateAccount(userId, email);
+      await setSubscription(userId, {
+        tier: "comped",
+        secondsQuota: TIER_SECONDS.comped,
+        comped: true,
+        resetUsage: true,
+      });
+      return json(200, { ok: true, tier: "comped" });
     }
 
-    await getOrCreateAccount(userId, email);
+    // Not the admin code — try the DDB-backed trial codes.
+    const promo = await getPromoCode(provided);
+    if (!promo) return json(403, { error: "That code isn't valid." });
+    if (promo.expiresAt && new Date(promo.expiresAt).getTime() < Date.now()) {
+      return json(403, { error: "That code has expired." });
+    }
+
+    const account = await getOrCreateAccount(userId, email);
+    if (account.comped || (account.tier !== "none" && account.tier !== "trial")) {
+      return badRequest("Trial codes only apply to accounts without an active plan.");
+    }
+
+    try {
+      await redeemPromoCode(promo.code, userId, email);
+    } catch (err) {
+      if (err instanceof PromoAlreadyRedeemedError || err instanceof PromoExhaustedError) {
+        return json(403, { error: err.message });
+      }
+      throw err;
+    }
+
+    // A second trial code stacks on top of unused trial minutes rather than
+    // resetting usage, so codes can't be used to wipe consumption history.
+    const quota =
+      account.tier === "trial"
+        ? (account.secondsQuota ?? 0) + promo.grantSeconds
+        : promo.grantSeconds;
     await setSubscription(userId, {
-      tier: "comped",
-      secondsQuota: TIER_SECONDS.comped,
-      comped: true,
-      resetUsage: true,
+      tier: "trial",
+      secondsQuota: quota,
+      comped: false,
+      resetUsage: account.tier !== "trial",
     });
 
-    return json(200, { ok: true, tier: "comped" });
+    return json(200, {
+      ok: true,
+      tier: "trial",
+      grantedMinutes: Math.round(promo.grantSeconds / 60),
+    });
   } catch (err) {
     if (err instanceof UnauthorizedError) return unauthorized();
     return serverError(err);

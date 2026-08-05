@@ -109,7 +109,7 @@ export interface ScheduleInput {
   rememberPrevious?: boolean;
 }
 
-export type Tier = "none" | "starter" | "pro" | "scale" | "comped";
+export type Tier = "none" | "trial" | "starter" | "pro" | "scale" | "comped";
 
 export interface Account {
   userId: string;

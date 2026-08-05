@@ -80,6 +80,7 @@ export const PLAN_CARDS: PlanCard[] = [
 
 export const TIER_LABELS: Record<Tier, string> = {
   none: "No plan",
+  trial: "Trial",
   starter: "Starter",
   pro: "Pro",
   scale: "Scale",

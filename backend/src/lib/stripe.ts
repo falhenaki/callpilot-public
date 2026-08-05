@@ -12,7 +12,7 @@ export function stripe(): Stripe {
 }
 
 export interface PlanDef {
-  tier: Exclude<Tier, "none" | "comped">;
+  tier: Exclude<Tier, "none" | "trial" | "comped">;
   priceId: string;
   /** Call-time granted per period, in seconds (1 token = 300s). */
   seconds: number;

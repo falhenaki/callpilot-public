@@ -92,9 +92,13 @@ export default function Billing() {
     e.preventDefault();
     setPromoMsg(null);
     try {
-      await api.redeemPromo(promo.trim());
+      const res = await api.redeemPromo(promo.trim());
       setPromo("");
-      setPromoMsg("Code applied — your account is comped. 🎉");
+      setPromoMsg(
+        res.tier === "comped"
+          ? "Code applied — your account is comped. 🎉"
+          : `Code applied — ${res.grantedMinutes ?? 60} trial minutes added. 🎉`,
+      );
       await reload();
     } catch (err) {
       setPromoMsg(err instanceof Error ? err.message : "Could not redeem code");
