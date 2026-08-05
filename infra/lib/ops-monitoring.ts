@@ -3,10 +3,14 @@
 // defined. Alarms publish to the shared "ops-alerts" SNS topic (OpsStack in
 // the ops repo), whose triage Lambda files deduped GitHub issues.
 //
-// Caveat: the log-pattern MetricFilter requires the function's log group to
-// exist. It does for any function that has run at least once; for a brand-new
-// function either invoke it once before deploying this, or set
-// `logErrorPattern: false` for that function initially.
+// Caveat: the log-pattern block CREATES the function's log group as a CFN
+// resource (so it deploys on a fresh account). If the function ever ran while
+// `logErrorPattern: false` — or before this construct existed — Lambda has
+// auto-created a same-named group and the CREATE fails with "already exists".
+// To flip the pattern on for such a function, delete the auto-created group
+// immediately before the deploy's changeset is created (it will be recreated
+// managed, with 1-month retention). Do NOT ship a new function with
+// `logErrorPattern: false` unless you accept that dance later.
 
 import * as cdk from "aws-cdk-lib";
 import { Construct } from "constructs";
