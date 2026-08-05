@@ -13,8 +13,9 @@ async function getResendApiKey(): Promise<string> {
       WithDecryption: true,
     }),
   );
-  resendApiKey = result.Parameter?.Value ?? "";
-  return resendApiKey;
+  const value = result.Parameter?.Value ?? "";
+  resendApiKey = value;
+  return value;
 }
 
 async function sendViaResend(
