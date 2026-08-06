@@ -11,6 +11,7 @@ const BASE_URL = "https://api.elevenlabs.io";
  */
 export const VOICES: { id: string; label: string; lang: "en" | "ar" }[] = [
   { id: "gPPH6SLdL8XSX6GNJ40G", label: "Brian — English, male (natural, default)", lang: "en" },
+  { id: "4m3xt3xfssayzO1e9shv", label: "Pete — English, male (warm, laid-back Southern)", lang: "en" },
   { id: "AVxixRiQaPENWadYo6VD", label: "Sara — Saudi Arabic, female (default for Arabic)", lang: "ar" },
   { id: "8KMBeKnOSHXjLqGuWsAE", label: "Sultan — Saudi Arabic, male (warm, wise)", lang: "ar" },
   { id: "MI88rOZjXbH22N8KHXUo", label: "Ali — Saudi Arabic, male (calm, deep)", lang: "ar" },
