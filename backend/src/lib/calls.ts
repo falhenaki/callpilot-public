@@ -1,6 +1,6 @@
 import { getAccount, secondsRemaining } from "./accounts";
 import { getCallsForTask, updateCall, updateTask } from "./ddb";
-import { startOutboundCall } from "./elevenlabs";
+import { sipTrunkAvailable, startOutboundCall, type TelephonyProvider } from "./elevenlabs";
 import type { Task } from "./types";
 
 function substitute(template: string, businessName: string): string {
@@ -10,6 +10,42 @@ function substitute(template: string, businessName: string): string {
 // Hard ceiling per call (also bounded by the agent's own max_duration).
 const MAX_CALL_SECONDS = 600;
 const MIN_CALL_SECONDS = 20;
+
+/**
+ * Pick the telephony path for a task's calls.
+ *
+ * Keypad presses only reach the far end over the SIP trunk (they are silently
+ * dropped on Twilio Native — see internal notes), so a task the
+ * planner expects to hit a phone menu is unnavigable on Twilio and must go over
+ * the trunk.
+ *
+ * The catch is that a SIP-trunk call cannot be hung up mid-flight — there is no
+ * provider API for it — so the per-call budget stops being enforceable and the
+ * call runs to the agent's own 600s cap. We therefore only take the trunk when
+ * a full-length call is already affordable (comped, or budget >= the cap).
+ * Otherwise we stay on Twilio and accept that the menu will defeat the agent,
+ * because overspending a user's balance is the worse failure.
+ */
+function chooseProvider(task: Task, perCallSecs: number | undefined): TelephonyProvider {
+  if (!task.plan?.expectsPhoneMenu) return "twilio";
+  if (!sipTrunkAvailable()) {
+    console.warn(
+      `launchTaskCalls: task ${task.taskId} expects a phone menu but no SIP trunk is ` +
+        "configured (ELEVENLABS_SIP_PHONE_NUMBER_ID); keypad presses will not reach the far end",
+    );
+    return "twilio";
+  }
+  const affordsFullCall = perCallSecs === undefined || perCallSecs >= MAX_CALL_SECONDS;
+  if (!affordsFullCall) {
+    console.warn(
+      `launchTaskCalls: task ${task.taskId} expects a phone menu but its per-call budget ` +
+        `(${perCallSecs}s) is under the ${MAX_CALL_SECONDS}s cap; staying on Twilio because a ` +
+        "SIP-trunk call cannot be ended early",
+    );
+    return "twilio";
+  }
+  return "sip_trunk";
+}
 
 /**
  * Place the outbound calls for a planned task. Gives each call a time budget
@@ -41,6 +77,7 @@ export async function launchTaskCalls(task: Task): Promise<void> {
   const spendable = task.budgetSecs != null ? Math.min(remaining, task.budgetSecs) : remaining;
   const perCall = comped ? undefined : Math.min(MAX_CALL_SECONDS, Math.floor(spendable / pending.length));
   const startedAt = new Date().toISOString();
+  const provider = chooseProvider(task, perCall);
 
   let launched = 0;
   for (const call of pending) {
@@ -55,11 +92,13 @@ export async function launchTaskCalls(task: Task): Promise<void> {
         firstMessage: substitute(task.plan.firstMessage, call.businessName),
         voiceId: task.voiceId,
         language: task.language,
+        provider,
       });
       await updateCall(task.taskId, call.callId, {
         status: "calling",
         conversationId,
         callSid: callSid ?? undefined,
+        provider,
         budgetSecs: perCall,
         startedAt,
       });

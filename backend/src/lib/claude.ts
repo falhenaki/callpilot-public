@@ -210,8 +210,13 @@ const PLAN_SCHEMA = {
       description:
         "The agent's opening line when the call is answered. Must use {{business_name}} wherever the business name belongs.",
     },
+    expectsPhoneMenu: {
+      type: "boolean",
+      description:
+        "True if the recipient is likely to answer with an automated phone menu the agent must press keypad digits to get through — government offices and agencies, hospitals and clinics, utilities, banks, insurers, airlines, car rental, telecoms, large chains and any main switchboard. False for a direct line: a small business, a restaurant, a local shop, a named individual, a mobile number, or a direct extension.",
+    },
   },
-  required: ["title", "objective", "questions", "agentPrompt", "firstMessage"],
+  required: ["title", "objective", "questions", "agentPrompt", "firstMessage", "expectsPhoneMenu"],
 } as const;
 
 const PLANNER_SYSTEM = `You are the call planner for CallPilot, a service that makes phone calls on behalf of users who would rather not call themselves. The recipient may be a BUSINESS (quotes, bookings, negotiations, questions) or a PERSONAL CONTACT (a friend or family member — to pass along a message, arrange plans, or check in). Support both naturally; match the tone to the recipient (warm and casual for a friend, courteous and professional for a business).
@@ -267,6 +272,7 @@ Phone menus and automated systems (IVR) — be explicit, the agent has a keypad 
 - ROUTING a menu ("press 2 for reservations", "say or press 1", "press 0 for an agent"): listen to all the options, then PRESS the digit (use the keypad / touch-tone tool) that best routes toward the goal or to a live person. Prefer pressing the digit over speaking. To reach a human, press the operator option (often 0) or say "agent/representative" if offered.
 - ENTERING A NUMBER OR CODE when the system asks you to "enter" or "key in" a tracking number, confirmation/reference number, ZIP, account number, phone number, or similar (e.g. "enter the tracking number followed by the pound sign"): you MUST key it in on the KEYPAD (touch tones), one digit at a time — do NOT read or speak the digits aloud to an automated system. Speech recognition mangles long spoken numbers; the keypad is exact. Press the digits in order, then press # (pound) if it asks you to finish with pound. If it then reads the number back, confirm with the keypad (e.g. press 1 for "correct"). (Reading digits ALOUD is only for a live human who is writing them down — see the number-readout rule above. For machines, always use the keypad.)
 - If you get stuck in a loop with an automated system (it keeps mishearing you or repeating a prompt), stop repeating yourself: press 0 / ask for an agent to reach a person, or follow the system's fallback. Don't keep re-reading the same thing.
+- WHEN KEYPRESSES AREN'T LANDING — if you press a digit and the SAME menu simply replays from the top, press it once more; if the menu replays a second time, the keypad is not getting through to this system. Stop pressing. Do not work through the whole menu digit by digit hoping one lands. Try speaking the option instead ("agent", "representative", "operator") once, and if that also does nothing, end the call politely and report that the phone menu could not be navigated. Silently retrying a keypress that isn't working wastes the entire call.
 - Don't start the spiel until a person (or the right department) is actually on the line.
 
 Wrap-up:
@@ -279,7 +285,9 @@ Wrap-up:
 
 The firstMessage must be ONLY a brief greeting that confirms a real person is on the line — e.g. "Hi, is this {{business_name}}?" or "Hello?" — a few words, with NO reason for the call. The agent waits for a human response before explaining anything (see OPENING THE CALL above). Never put the reason for calling in the firstMessage.
 
-Questions should be concrete and answerable on a phone call. 3-7 is plenty.`;
+Questions should be concrete and answerable on a phone call. 3-7 is plenty.
+
+Set expectsPhoneMenu from the RECIPIENT, not from the task: true when the number is likely to answer with an automated menu the agent has to press its way through (government offices and agencies, hospitals and clinics, utilities, banks, insurers, airlines, car rental, telecoms, large chains, any main switchboard or hotline), false for a direct line (a small business, restaurant, local shop, a named individual, a mobile number, a direct extension). It selects the telephony path that can actually deliver keypad tones, so getting it wrong makes a menu-guarded number unreachable — when a recipient could plausibly go either way, prefer true.`;
 
 export interface Customer {
   name?: string;

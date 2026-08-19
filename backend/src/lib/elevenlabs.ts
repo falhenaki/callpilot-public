@@ -61,6 +61,35 @@ export function languageLabel(code: string): string {
   return LANGUAGES.find((l) => l.code === code)?.label ?? "English";
 }
 
+/**
+ * Which telephony path a call goes out on.
+ *
+ * `twilio` is ElevenLabs' native Twilio integration — our default, and the
+ * number users see. `sip_trunk` is the Telnyx trunk, which exists for one
+ * reason: **DTMF only works there.** On Twilio Native, keypad presses never
+ * reach the far end — `play_keypad_touch_tone` returns `play_dtmf_success`
+ * while the IVR sits unresponsive (A/B verified 2026-08-17; see
+ * internal notes). ElevenLabs' own docs say out-of-band DTMF
+ * "will be ignored for Twilio Native integration calls", and the in-band
+ * fallback produces no audible tones either, so a phone menu is unnavigable
+ * on Twilio at any setting.
+ */
+export type TelephonyProvider = "twilio" | "sip_trunk";
+
+/** The phone-number id to dial from for a given provider, or null if unconfigured. */
+export function phoneNumberIdFor(provider: TelephonyProvider): string | null {
+  const id =
+    provider === "sip_trunk"
+      ? process.env.ELEVENLABS_SIP_PHONE_NUMBER_ID
+      : process.env.ELEVENLABS_PHONE_NUMBER_ID;
+  return id || null;
+}
+
+/** True when a SIP-trunk number is configured and keypad-capable calls are possible. */
+export function sipTrunkAvailable(): boolean {
+  return phoneNumberIdFor("sip_trunk") !== null;
+}
+
 export interface OutboundCallOptions {
   toNumber: string;
   /** Per-call system prompt override (business name already substituted). */
@@ -71,27 +100,43 @@ export interface OutboundCallOptions {
   voiceId?: string;
   /** ISO language code (e.g. "ar"); defaults to the agent's English. */
   language?: string;
+  /** Telephony path to dial out on. Defaults to `twilio`. */
+  provider?: TelephonyProvider;
 }
 
 export interface OutboundCallResult {
   conversationId: string;
+  /**
+   * Provider call identifier. Twilio returns a hangup-capable `CA…` SID; the
+   * SIP trunk returns a `sip_call_id` that no API of ours can hang up — see
+   * `endLiveCall`.
+   */
   callSid: string | null;
+  provider: TelephonyProvider;
 }
 
 /**
- * Start an outbound call through ElevenLabs' native Twilio integration.
- * Requires the agent to have prompt + first-message overrides enabled in its
- * Security settings.
+ * Start an outbound call through ElevenLabs. Requires the agent to have prompt
+ * + first-message overrides enabled in its Security settings.
+ *
+ * Twilio and the SIP trunk are different endpoints with different response
+ * shapes, so the provider is resolved here rather than by the caller.
  */
 export async function startOutboundCall(opts: OutboundCallOptions): Promise<OutboundCallResult> {
+  const provider = opts.provider ?? "twilio";
   const apiKey = process.env.ELEVENLABS_API_KEY;
   const agentId = process.env.ELEVENLABS_AGENT_ID;
-  const phoneNumberId = process.env.ELEVENLABS_PHONE_NUMBER_ID;
+  const phoneNumberId = phoneNumberIdFor(provider);
   if (!apiKey || !agentId || !phoneNumberId) {
-    throw new Error("Missing ELEVENLABS_API_KEY / ELEVENLABS_AGENT_ID / ELEVENLABS_PHONE_NUMBER_ID");
+    const idVar =
+      provider === "sip_trunk" ? "ELEVENLABS_SIP_PHONE_NUMBER_ID" : "ELEVENLABS_PHONE_NUMBER_ID";
+    throw new Error(`Missing ELEVENLABS_API_KEY / ELEVENLABS_AGENT_ID / ${idVar}`);
   }
 
-  const res = await fetch(`${BASE_URL}/v1/convai/twilio/outbound-call`, {
+  const path =
+    provider === "sip_trunk" ? "/v1/convai/sip-trunk/outbound-call" : "/v1/convai/twilio/outbound-call";
+
+  const res = await fetch(`${BASE_URL}${path}`, {
     method: "POST",
     headers: { "xi-api-key": apiKey, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -120,17 +165,51 @@ export async function startOutboundCall(opts: OutboundCallOptions): Promise<Outb
     success?: boolean;
     message?: string;
     conversation_id?: string | null;
+    /** Twilio native integration. */
     callSid?: string | null;
+    /** SIP trunk. */
+    sip_call_id?: string | null;
   };
   if (data.success === false || !data.conversation_id) {
     throw new Error(`ElevenLabs outbound call rejected: ${data.message ?? text}`);
   }
-  return { conversationId: data.conversation_id, callSid: data.callSid ?? null };
+  return {
+    conversationId: data.conversation_id,
+    callSid: (provider === "sip_trunk" ? data.sip_call_id : data.callSid) ?? null,
+    provider,
+  };
+}
+
+/** Raised when a live call cannot be ended because its provider offers no hangup path. */
+export class HangupUnsupportedError extends Error {}
+
+/**
+ * End an in-progress call (used by the budget monitor to stop calls that exceed
+ * the user's remaining minutes).
+ *
+ * Only Twilio calls can be ended: ElevenLabs exposes no API to terminate a
+ * conversation (remote control over the monitoring socket is enterprise-only),
+ * and the SIP trunk returns a SIP call id rather than a Telnyx call-control id,
+ * so there is nothing to hang up against. Rather than let a Twilio hangup 404
+ * and be swallowed as success — which would silently stop enforcing budgets —
+ * this throws, and `launchTaskCalls` refuses to route a budget-limited call over
+ * the SIP trunk in the first place.
+ */
+export async function endLiveCall(
+  callSid: string,
+  provider: TelephonyProvider = "twilio",
+): Promise<void> {
+  if (provider === "sip_trunk") {
+    throw new HangupUnsupportedError(
+      `Cannot hang up SIP-trunk call ${callSid}: no provider hangup API. ` +
+        "The call will stop at the agent's max_duration_seconds cap.",
+    );
+  }
+  await hangupTwilioCall(callSid);
 }
 
 /**
- * Hang up an in-progress call via the Twilio API (used by the budget monitor to
- * end calls that exceed the user's remaining minutes). Best-effort.
+ * Hang up an in-progress call via the Twilio API. Best-effort.
  */
 export async function hangupTwilioCall(callSid: string): Promise<void> {
   const sid = process.env.TWILIO_ACCOUNT_SID;

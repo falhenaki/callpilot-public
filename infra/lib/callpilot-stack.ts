@@ -67,6 +67,10 @@ export class CallPilotStack extends cdk.Stack {
     const elevenLabsApiKey = requireEnv("ELEVENLABS_API_KEY");
     const elevenLabsAgentId = requireEnv("ELEVENLABS_AGENT_ID");
     const elevenLabsPhoneNumberId = requireEnv("ELEVENLABS_PHONE_NUMBER_ID");
+    // Optional: SIP-trunk number used for calls that must navigate a phone menu
+    // (DTMF is silently dropped on the Twilio native integration). Unset = every
+    // call goes over Twilio and menu-guarded numbers stay unreachable.
+    const elevenLabsSipPhoneNumberId = process.env.ELEVENLABS_SIP_PHONE_NUMBER_ID ?? "";
     const elevenLabsWebhookSecret = requireEnv("ELEVENLABS_WEBHOOK_SECRET");
     const stripeSecretKey = requireEnv("STRIPE_SECRET_KEY");
     const stripeWebhookSecret = requireEnv("STRIPE_WEBHOOK_SECRET");
@@ -201,6 +205,7 @@ export class CallPilotStack extends cdk.Stack {
         ELEVENLABS_API_KEY: elevenLabsApiKey,
         ELEVENLABS_AGENT_ID: elevenLabsAgentId,
         ELEVENLABS_PHONE_NUMBER_ID: elevenLabsPhoneNumberId,
+        ELEVENLABS_SIP_PHONE_NUMBER_ID: elevenLabsSipPhoneNumberId,
       },
     });
     const reportFn = makeFn("GenerateReportFn", "generateReport.ts", {

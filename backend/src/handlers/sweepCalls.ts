@@ -1,5 +1,5 @@
 import { getCallsForTask, getTask, listCallingCalls } from "../lib/ddb";
-import { hangupTwilioCall } from "../lib/elevenlabs";
+import { endLiveCall, HangupUnsupportedError } from "../lib/elevenlabs";
 import { reconcileTask } from "../lib/sync";
 
 // A little grace so we don't cut off exactly at the boundary.
@@ -24,9 +24,19 @@ export async function handler(): Promise<void> {
     if (elapsed < call.budgetSecs + GRACE_SECONDS) continue;
     try {
       console.log(`sweep: ending call ${call.callId} (elapsed ${Math.round(elapsed)}s ≥ ${call.budgetSecs}s)`);
-      await hangupTwilioCall(call.callSid);
+      await endLiveCall(call.callSid, call.provider ?? "twilio");
     } catch (err) {
-      console.error(`sweep: hangup failed for ${call.callId}`, err);
+      // A SIP-trunk call has no hangup path, so the budget cannot be enforced
+      // and the call runs to the agent's own cap. launchTaskCalls only takes
+      // that route when a full-length call is affordable, so reaching here means
+      // that guard has a hole — log loudly rather than silently overspending.
+      if (err instanceof HangupUnsupportedError) {
+        console.error(
+          `sweep: BUDGET NOT ENFORCED for call ${call.callId} (task ${call.taskId}) — ${err.message}`,
+        );
+      } else {
+        console.error(`sweep: hangup failed for ${call.callId}`, err);
+      }
     }
   }
 

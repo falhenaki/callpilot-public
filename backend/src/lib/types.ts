@@ -22,6 +22,12 @@ export interface CallPlan {
   agentPrompt: string;
   /** Opening line for the call. Contains a {{business_name}} placeholder. */
   firstMessage: string;
+  /**
+   * True when the recipient is likely to answer with an automated phone menu
+   * the agent must key its way through. Such calls are routed over the SIP
+   * trunk, the only path where keypad presses actually reach the far end.
+   */
+  expectsPhoneMenu?: boolean;
 }
 
 /**
@@ -73,8 +79,10 @@ export interface Call {
   phoneNumber: string;
   status: CallStatus;
   conversationId?: string;
-  /** Twilio call SID — used to hang up the call if the budget is exceeded. */
+  /** Provider call id — used to hang up the call if the budget is exceeded. */
   callSid?: string;
+  /** Telephony path this call went out on. Absent on calls placed before routing existed (= twilio). */
+  provider?: "twilio" | "sip_trunk";
   /** Max seconds this call may run before the monitor ends it (undefined = comped). */
   budgetSecs?: number;
   /** ISO timestamp the call was dialed (for elapsed-time monitoring). */
