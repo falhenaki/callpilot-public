@@ -2,6 +2,7 @@ import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { billableSeconds, getAccount, incrementSecondsUsed } from "./accounts";
 import { getCallsForTask, markCallCharged, updateCall, updateTaskIfStatus } from "./ddb";
 import { getConversation } from "./elevenlabs";
+import { hasSpeech } from "./transcript";
 import { TERMINAL_CALL_STATUSES, type Call, type Task, type TranscriptTurn } from "./types";
 
 const lambda = new LambdaClient({});
@@ -57,11 +58,11 @@ export async function reconcileTask(task: Task, calls: Call[]): Promise<Reconcil
             // Safety net: a connected call stuck non-terminal far past the cap.
             if (elapsed > STUCK_SECS) {
               await updateCall(task.taskId, call.callId, {
-                status: conv.transcript.length > 0 ? "completed" : "failed",
+                status: hasSpeech(conv.transcript) ? "completed" : "failed",
                 transcript: conv.transcript,
                 summary: conv.summary,
                 durationSecs: conv.durationSecs,
-                ...(conv.transcript.length === 0 ? { error: "Call did not complete." } : {}),
+                ...(hasSpeech(conv.transcript) ? {} : { error: "Call did not complete." }),
               });
               if (!comped && conv.durationSecs && (await markCallCharged(task.taskId, call.callId))) {
                 await incrementSecondsUsed(task.userId, billableSeconds(conv.durationSecs));
@@ -77,7 +78,7 @@ export async function reconcileTask(task: Task, calls: Call[]): Promise<Reconcil
             transcript: conv.transcript,
             summary: conv.summary,
             durationSecs: conv.durationSecs,
-            ...(conv.failed && conv.transcript.length === 0
+            ...(conv.failed && !hasSpeech(conv.transcript)
               ? { error: "Call was not answered or failed" }
               : {}),
           });

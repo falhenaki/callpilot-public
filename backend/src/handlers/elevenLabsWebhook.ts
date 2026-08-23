@@ -11,6 +11,7 @@ import {
 } from "../lib/ddb";
 import { verifyWebhookSignature } from "../lib/elevenlabs";
 import { json } from "../lib/http";
+import { hasSpeech, mapTranscript, type RawTranscriptTurn } from "../lib/transcript";
 import { TERMINAL_CALL_STATUSES, type TranscriptTurn } from "../lib/types";
 
 const lambda = new LambdaClient({});
@@ -20,7 +21,7 @@ interface PostCallWebhook {
   data?: {
     conversation_id?: string;
     status?: string;
-    transcript?: { role?: string; message?: string | null }[];
+    transcript?: RawTranscriptTurn[];
     metadata?: { call_duration_secs?: number };
     analysis?: { transcript_summary?: string; call_successful?: string };
   };
@@ -62,9 +63,9 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
     return json(200, { ok: true, ignored: true });
   }
 
-  const transcript: TranscriptTurn[] = (data.transcript ?? [])
-    .filter((t) => typeof t.message === "string" && t.message.trim().length > 0)
-    .map((t) => ({ role: t.role === "agent" ? "agent" : "user", message: t.message as string }));
+  // Keeps tool-call turns (ElevenLabs sends those with message: null) so the
+  // report can see what the agent actually did, not just what it said.
+  const transcript: TranscriptTurn[] = mapTranscript(data.transcript);
 
   const failed = data.status === "failed" || data.analysis?.call_successful === "failure";
   const durationSecs = data.metadata?.call_duration_secs;
@@ -73,7 +74,7 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
     transcript,
     summary: data.analysis?.transcript_summary,
     durationSecs,
-    ...(failed && transcript.length === 0 ? { error: "Call was not answered or failed" } : {}),
+    ...(failed && !hasSpeech(transcript) ? { error: "Call was not answered or failed" } : {}),
   });
 
   const [task, calls] = await Promise.all([getTask(call.taskId), getCallsForTask(call.taskId)]);

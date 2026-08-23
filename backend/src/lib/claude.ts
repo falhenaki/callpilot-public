@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { renderTranscript } from "./transcript";
 import type { Business, Call, CallPlan, CallStyleToggle, Task } from "./types";
 
 /**
@@ -398,8 +399,18 @@ const REPORT_SCHEMA = {
 
 const REPORTER_SYSTEM = `You are the report writer for CallPilot. Users handed off a phone-calling task; an AI voice agent made the calls. Your job is to turn the call transcripts into a clear, decision-ready report.
 
+Reading a transcript:
+- Lines like \`Agent: hello\` are speech. Lines like \`Agent [pressed keypad: 4] -> success\` are ACTIONS the agent took — a tool it invoked — not something anyone said.
+- \`-> success\` means the TOOL ran, not that it achieved anything. Keypad tones in particular report success even when nothing reaches the far end. So an action is evidence the agent ATTEMPTED something, never evidence it WORKED.
+- To claim an action had an effect, you need it in the transcript: the menu moves on, a person picks up, the far end responds. If the agent pressed a key and the transcript shows the same menu prompt again (or nothing), say the press did not get through.
+- \`Agent [ended the call: …] -> success\` means the AGENT hung up, for the reason given. If it hung up before the objective was met, the call was abandoned — say so and give the reason. A call that ends after the business answers the questions ended cleanly. Never present an abandoned call as a completed one.
+- \`-> error\` means the action failed. \`no result recorded (tool did not report back)\` means it never returned, and \`not executed\` means it never ran at all — treat both as failures. \`no result recorded (expected — the call ended here)\` is normal for hanging up or transferring and is NOT a failure.
+
 Rules:
 - Only state facts supported by the transcripts. If a call failed or a question went unanswered, say so plainly — never invent prices or availability.
+- The transcript is the ground truth. "Call summary" is the phone provider's own automated summary and is sometimes wrong. Where the two conflict, follow the transcript and drop the summary's claim — never repeat an assertion from the summary that the transcript does not support.
+- Distinguish "the agent tried X" from "X happened". Attempts belong in the notes; only confirmed outcomes belong in prices, availability, and the recommendation.
+- If a call spent its time navigating a phone menu and never reached a person, that is the finding — report the navigation and where it stalled rather than leaving the call blank.
 - Normalize prices and dates so options are easy to compare.
 - Be concise. The user wants to make a decision, not read prose.
 - In the recommendation, weigh price, availability, and anything notable from the conversations (helpfulness, caveats, conditions).`;
@@ -412,13 +423,14 @@ export interface GeneratedReport {
 
 export async function generateReport(task: Task, calls: Call[]): Promise<GeneratedReport> {
   const callSections = calls.map((call) => {
-    const transcript =
-      call.transcript?.map((t) => `${t.role === "agent" ? "Agent" : "Business"}: ${t.message}`).join("\n") ??
-      "(no transcript)";
+    // Legacy stored turns can be neither speech nor action, so render first and
+    // fall back on the result rather than on the turn count.
+    const rendered = renderTranscript(call.transcript ?? [], { otherLabel: "Business" });
+    const transcript = rendered || "(no transcript)";
     return [
       `### ${call.businessName} (${call.phoneNumber})`,
       `Status: ${call.status}${call.error ? ` — ${call.error}` : ""}`,
-      call.summary ? `Call summary: ${call.summary}` : "",
+      call.summary ? `Call summary (automated, from the phone provider — the transcript below overrides it): ${call.summary}` : "",
       `Transcript:\n${transcript}`,
     ]
       .filter(Boolean)

@@ -4,6 +4,7 @@ import ReactMarkdown from "react-markdown";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import StatusBadge from "../components/StatusBadge";
+import { actionFailed, actionOutcome, describeCall } from "../transcript";
 import type { Call, ComparisonRow, TaskBundle } from "../types";
 import { Aurora, SignalBars } from "@/components/Aurora";
 import { cn } from "@/lib/utils";
@@ -255,12 +256,30 @@ function Transcript({ call }: { call: Call }) {
   return (
     <div className="mt-2 max-h-72 space-y-2 overflow-y-auto rounded-xl border border-border/70 bg-secondary/40 p-3">
       {call.transcript?.map((turn, i) => (
-        <p key={i} className="text-xs leading-relaxed">
-          <span className={cn("font-semibold", turn.role === "agent" && "text-primary")}>
-            {turn.role === "agent" ? "Agent" : call.businessName}:
-          </span>{" "}
-          {turn.message}
-        </p>
+        <div key={i} className="space-y-1">
+          {turn.message && (
+            <p className="text-xs leading-relaxed">
+              <span className={cn("font-semibold", turn.role === "agent" && "text-primary")}>
+                {turn.role === "agent" ? "Agent" : call.businessName}:
+              </span>{" "}
+              {turn.message}
+            </p>
+          )}
+          {/* Actions the agent took (keypad presses, hanging up) — these turns
+              carry no speech, so without them the transcript looks like nothing
+              happened. */}
+          {turn.actions?.map((action, j) => (
+            <p
+              key={j}
+              className={cn(
+                "text-xs italic leading-relaxed",
+                actionFailed(action) ? "text-destructive" : "text-muted-foreground",
+              )}
+            >
+              ⌨ {describeCall(action)} — {actionOutcome(action)}
+            </p>
+          ))}
+        </div>
       ))}
     </div>
   );

@@ -15,6 +15,7 @@ import { isValidVoiceId, LANGUAGES, VOICES } from "./elevenlabs";
 import { normalizeBusinesses, validateTaskInput } from "../handlers/createTask";
 import { createAndPlanTask, FeatureError, QuotaError } from "./taskCreation";
 import { getTaskBundle, TaskForbiddenError, TaskNotFoundError } from "./taskRead";
+import { callLooksUnsuccessful, renderTranscript } from "./transcript";
 import type { Call, Recurrence, Schedule, Task } from "./types";
 import { CALL_STYLE_TOGGLES } from "./types";
 
@@ -22,6 +23,8 @@ const APP_URL = process.env.APP_URL ?? "https://callpilot.example.com";
 
 const TRANSCRIPT_MAX_TURNS = 40;
 const TRANSCRIPT_MAX_CHARS = 4000;
+/** Whole-response cap on transcripts pulled in by the auto-include rule below. */
+const AUTO_TRANSCRIPT_MAX_CALLS = 3;
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 const errText = (t: string) => ({ content: [{ type: "text" as const, text: t }], isError: true });
@@ -99,12 +102,23 @@ function formatCall(c: Call, i: number, includeTranscript: boolean): string {
   if (c.summary) out += `\n   Summary: ${c.summary}`;
   if (includeTranscript && c.transcript?.length) {
     const turns = c.transcript.slice(-TRANSCRIPT_MAX_TURNS);
-    let joined = turns.map((t) => `   ${t.role}: ${t.message}`).join("\n");
-    if (joined.length > TRANSCRIPT_MAX_CHARS) {
-      joined = joined.slice(-TRANSCRIPT_MAX_CHARS);
+    const lines = renderTranscript(turns, { otherLabel: c.businessName, indent: "   " }).split("\n");
+    // Drop whole lines from the front: a mid-line cut would leave a fragment
+    // that reads as a malformed `Agent [action] -> …` line.
+    let kept = lines;
+    let size = kept.join("\n").length;
+    while (kept.length > 1 && size > TRANSCRIPT_MAX_CHARS) {
+      kept = kept.slice(1);
+      size = kept.join("\n").length;
     }
-    const trimmed = turns.length < c.transcript.length || joined.length >= TRANSCRIPT_MAX_CHARS;
-    out += `\n   Transcript${trimmed ? " (trimmed)" : ""}:\n${joined}`;
+    // A single line longer than the budget survives the loop above, so cap the
+    // text as well. Cutting a line's TAIL is safe — it was the leading fragment
+    // that could read as a malformed action line.
+    let body = kept.join("\n");
+    const capped = body.length > TRANSCRIPT_MAX_CHARS;
+    if (capped) body = `${body.slice(0, TRANSCRIPT_MAX_CHARS)}…`;
+    const trimmed = turns.length < c.transcript.length || kept.length < lines.length || capped;
+    out += `\n   Transcript${trimmed ? " (trimmed)" : ""}:\n${body}`;
   }
   return out;
 }
@@ -202,13 +216,21 @@ export function buildMcpServer(identity: AuthIdentity): McpServer {
       description:
         "Status, per-call results and the final report for a call task. While calls are in " +
         "progress this returns live partial state — poll no more than once every 60 seconds. " +
-        "Set include_transcripts only when the user asks what was said; transcripts are long.",
+        "Transcripts are long, so they are omitted for calls that went cleanly; a call that " +
+        "failed or hit a tool error always includes its transcript so you can check the report " +
+        "against it. Set include_transcripts to see every transcript, e.g. when the user asks " +
+        "what was said or a report looks wrong. Bracketed transcript lines such as " +
+        "`Agent [pressed keypad: 4] -> success` are actions the agent took; success means the " +
+        "tool ran, not that it had any effect on the far end.",
       inputSchema: {
         task_id: z.string(),
         include_transcripts: z
           .boolean()
           .optional()
-          .describe("Include (trimmed) call transcripts. Default false."),
+          .describe(
+            "Include (trimmed) transcripts for every call. Default false — transcripts of " +
+              "calls that did not go cleanly are included either way.",
+          ),
       },
     },
     async (args) => {
@@ -220,11 +242,32 @@ export function buildMcpServer(identity: AuthIdentity): McpServer {
         ];
         if (task.error) lines.push(`Error: ${task.error}`);
         if (calls.length) {
-          lines.push(
-            "",
-            "Calls:",
-            ...calls.map((c, i) => formatCall(c, i, args.include_transcripts ?? false)),
-          );
+          // Transcripts are long, so they are opt-in — except for a call that
+          // did not go cleanly, which is exactly the call whose summary is
+          // least safe to trust. Those bring their transcript along unasked,
+          // bounded so a task full of failed calls can't flood the response.
+          const all = args.include_transcripts ?? false;
+          let budget = AUTO_TRANSCRIPT_MAX_CALLS;
+          let withheld = 0;
+          const callLines = calls.map((c, i) => {
+            let show = all;
+            if (!show && c.transcript?.length && callLooksUnsuccessful(c)) {
+              if (budget > 0) {
+                show = true;
+                budget -= 1;
+              } else {
+                withheld += 1;
+              }
+            }
+            return formatCall(c, i, show);
+          });
+          lines.push("", "Calls:", ...callLines);
+          if (withheld) {
+            lines.push(
+              `(${withheld} more call${withheld > 1 ? "s" : ""} did not go cleanly; ` +
+                "call again with include_transcripts: true to read those transcripts.)",
+            );
+          }
         }
         if (report) {
           lines.push("", "Report:", report.markdown);

@@ -1,4 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { hasSpeech, mapTranscript, type RawTranscriptTurn } from "./transcript";
+import type { TranscriptTurn } from "./types";
 
 const BASE_URL = "https://api.elevenlabs.io";
 
@@ -238,7 +240,8 @@ export interface ConversationResult {
   failed: boolean;
   /** True if the call actually connected (was answered / produced conversation). */
   connected: boolean;
-  transcript: { role: "agent" | "user"; message: string }[];
+  /** Spoken turns AND the agent's tool calls (keypad presses, end_call, …). */
+  transcript: TranscriptTurn[];
   summary?: string;
   durationSecs?: number;
 }
@@ -260,7 +263,7 @@ export async function getConversation(conversationId: string): Promise<Conversat
 
   const data = JSON.parse(text) as {
     status?: string;
-    transcript?: { role?: string; message?: string | null }[];
+    transcript?: RawTranscriptTurn[];
     metadata?: { call_duration_secs?: number; accepted_time_unix_secs?: number | null };
     analysis?: { transcript_summary?: string } | null;
   };
@@ -268,15 +271,14 @@ export async function getConversation(conversationId: string): Promise<Conversat
   // Conversation lifecycle: initiated → in-progress → processing → done | failed.
   // An unanswered call sits in "initiated" indefinitely (never connected).
   const status = data.status ?? "";
-  const transcript = (data.transcript ?? [])
-    .filter((t) => typeof t.message === "string" && (t.message as string).trim().length > 0)
-    .map((t) => ({
-      role: t.role === "agent" ? ("agent" as const) : ("user" as const),
-      message: t.message as string,
-    }));
+  // Keeps tool-call turns (message: null) — they carry every action the agent took.
+  const transcript = mapTranscript(data.transcript);
 
+  // Gated on SPEECH, not on turn count: the transcript now also carries
+  // action-only turns, and a tool turn on an unanswered call (voicemail
+  // detection, end_call) must not read as "somebody picked up".
   const connected =
-    transcript.length > 0 ||
+    hasSpeech(transcript) ||
     status === "in-progress" ||
     status === "processing" ||
     status === "done" ||

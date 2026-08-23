@@ -67,9 +67,35 @@ export interface Task {
   updatedAt: string;
 }
 
+/**
+ * A tool call the agent made during the call (keypad presses, `end_call`, …).
+ * ElevenLabs reports these on turns with a null `message`, so they are the only
+ * record of what the agent *did* as opposed to said.
+ *
+ * `status` describes the TOOL, not the world: `play_keypad_touch_tone` returns
+ * success whether or not a tone reached the far end, so a successful action is
+ * an attempt, never proof of effect.
+ */
+export interface TranscriptAction {
+  /** ElevenLabs tool name, e.g. "play_keypad_touch_tone" or "end_call". */
+  tool: string;
+  /** Tool parameters, flattened to short strings (e.g. { dtmf_tones: "4" }). */
+  params?: Record<string, string>;
+  /**
+   * success = the tool ran; error = it reported failure; pending = no result
+   * ever arrived; not_executed = a result arrived saying it never ran.
+   */
+  status: "success" | "error" | "pending" | "not_executed";
+  /** Short one-line rendering of the tool's result payload. */
+  result?: string;
+}
+
 export interface TranscriptTurn {
   role: "agent" | "user";
+  /** Spoken text. Empty string on an action-only turn. */
   message: string;
+  /** Tool calls made on this turn. Absent when the turn is pure speech. */
+  actions?: TranscriptAction[];
 }
 
 export interface Call {
