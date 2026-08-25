@@ -82,7 +82,14 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
   // Charge the call's billable time exactly once.
   if (task && durationSecs) {
     const account = await getAccount(task.userId);
-    await chargeCall(task.userId, call.taskId, call.callId, durationSecs, account?.comped ?? false);
+    // No account record means we can't tell comped from billable — charging
+    // would upsert a phantom account and burn the once-only guard, so leave the
+    // call uncharged and let the reconciler try again.
+    if (account) {
+      await chargeCall(task.userId, call.taskId, call.callId, durationSecs, account.comped);
+    } else {
+      console.warn(`webhook: no account for ${task.userId}; call ${call.callId} left uncharged`);
+    }
   }
 
   // If that was the last outstanding call, generate the report.

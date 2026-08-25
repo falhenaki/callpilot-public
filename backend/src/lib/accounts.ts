@@ -5,7 +5,7 @@ import {
   QueryCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
-import { markCallCharged } from "./ddb";
+import { clearCallCharged, markCallCharged } from "./ddb";
 
 const TABLE_NAME = process.env.TABLE_NAME ?? "";
 
@@ -312,7 +312,16 @@ export async function chargeCall(
   // Comped accounts bypass quota, so there is nothing to charge or to guard.
   if (comped || !durationSecs) return false;
   if (!(await markCallCharged(taskId, callId))) return false;
-  await incrementSecondsUsed(userId, billableSeconds(durationSecs));
+  try {
+    await incrementSecondsUsed(userId, billableSeconds(durationSecs));
+  } catch (err) {
+    // The guard is already spent; release it so the losing path can retry,
+    // otherwise these seconds are never charged to anyone.
+    await clearCallCharged(taskId, callId).catch((e) =>
+      console.error(`chargeCall: failed to release charge guard for ${taskId}/${callId}`, e),
+    );
+    throw err;
+  }
   return true;
 }
 

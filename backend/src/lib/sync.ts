@@ -30,6 +30,10 @@ export async function reconcileTask(task: Task, calls: Call[]): Promise<Reconcil
 
   const account = await getAccount(task.userId);
   const comped = account?.comped ?? false;
+  // Same rule as the post-call webhook: with no account record we can't tell
+  // comped from billable, so leave the call uncharged (and the once-only guard
+  // unspent) rather than bill a phantom account.
+  const canCharge = account !== null;
 
   let changed = false;
   const live: Record<string, TranscriptTurn[]> = {};
@@ -64,7 +68,9 @@ export async function reconcileTask(task: Task, calls: Call[]): Promise<Reconcil
                 durationSecs: conv.durationSecs,
                 ...(hasSpeech(conv.transcript) ? {} : { error: "Call did not complete." }),
               });
-              await chargeCall(task.userId, task.taskId, call.callId, conv.durationSecs, comped);
+              if (canCharge) {
+                await chargeCall(task.userId, task.taskId, call.callId, conv.durationSecs, comped);
+              }
               changed = true;
               return;
             }
@@ -80,7 +86,9 @@ export async function reconcileTask(task: Task, calls: Call[]): Promise<Reconcil
               ? { error: "Call was not answered or failed" }
               : {}),
           });
-          await chargeCall(task.userId, task.taskId, call.callId, conv.durationSecs, comped);
+          if (canCharge) {
+            await chargeCall(task.userId, task.taskId, call.callId, conv.durationSecs, comped);
+          }
           changed = true;
         } catch (err) {
           console.error(`reconcile: call ${call.callId} failed`, err);

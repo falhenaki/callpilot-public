@@ -268,6 +268,22 @@ export async function markCallCharged(taskId: string, callId: string): Promise<b
   }
 }
 
+/**
+ * Release the charge guard after a failed deduction, so the next path to see
+ * the call (reconcile or the post-call webhook) can charge it instead of the
+ * seconds being lost for good.
+ */
+export async function clearCallCharged(taskId: string, callId: string): Promise<void> {
+  await doc.send(
+    new UpdateCommand({
+      TableName: TABLE_NAME,
+      Key: { PK: `TASK#${taskId}`, SK: `CALL#${callId}` },
+      UpdateExpression: "SET charged = :false",
+      ExpressionAttributeValues: { ":false": false },
+    }),
+  );
+}
+
 export async function findCallByConversationId(conversationId: string): Promise<Call | null> {
   const res = await doc.send(
     new QueryCommand({

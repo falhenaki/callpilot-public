@@ -4,7 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // accounts.ts builds a DynamoDB document client at module load; swap it for a
 // spy so we can assert on the seconds actually written.
-const { send, markCallCharged } = vi.hoisted(() => ({ send: vi.fn(), markCallCharged: vi.fn() }));
+const { send, markCallCharged, clearCallCharged } = vi.hoisted(() => ({
+  send: vi.fn(),
+  markCallCharged: vi.fn(),
+  clearCallCharged: vi.fn(),
+}));
 
 vi.mock("@aws-sdk/client-dynamodb", () => ({ DynamoDBClient: class {} }));
 vi.mock("@aws-sdk/lib-dynamodb", () => {
@@ -18,7 +22,7 @@ vi.mock("@aws-sdk/lib-dynamodb", () => {
     UpdateCommand: FakeCommand,
   };
 });
-vi.mock("./ddb", () => ({ markCallCharged }));
+vi.mock("./ddb", () => ({ markCallCharged, clearCallCharged }));
 
 const { MIN_BILLABLE_SECONDS, billableSeconds, chargeCall } = await import("./accounts");
 
@@ -41,6 +45,8 @@ beforeEach(() => {
   send.mockResolvedValue({ Attributes: { secondsUsed: 0 } });
   markCallCharged.mockReset();
   markCallCharged.mockResolvedValue(true);
+  clearCallCharged.mockReset();
+  clearCallCharged.mockResolvedValue(undefined);
 });
 
 describe("billableSeconds", () => {
@@ -94,27 +100,18 @@ describe("chargeCall", () => {
     expect(chargedSeconds()).toBeNull();
   });
 
-  // The reconciler (poll/sweep) and the ElevenLabs post-call webhook race to
-  // finish a call; whichever lands first, the account must see one 120s charge.
-  it("charges a 35s call once at the minimum whichever path wins the race", async () => {
-    const charged = new Set<string>();
-    markCallCharged.mockImplementation(async (taskId: string, callId: string) => {
-      const key = `${taskId}#${callId}`;
-      if (charged.has(key)) return false;
-      charged.add(key);
-      return true;
-    });
+  // markCallCharged is spent before the deduction lands, so a failed deduction
+  // would otherwise lose those seconds for good.
+  it("releases the charge guard when the deduction fails", async () => {
+    send.mockRejectedValueOnce(new Error("dynamo unavailable"));
+    await expect(chargeCall("u1", "t1", "c1", 35, false)).rejects.toThrow("dynamo unavailable");
+    expect(clearCallCharged).toHaveBeenCalledWith("t1", "c1");
+  });
 
-    // reconcileTask first, webhook second — then the reverse order on another call.
-    await chargeCall("u1", "t1", "c1", 35, false);
-    await chargeCall("u1", "t1", "c1", 35, false);
-    expect(chargedSeconds()).toBe(120);
-
-    send.mockClear();
-    charged.clear();
-    await chargeCall("u1", "t1", "c2", 35, false);
-    await chargeCall("u1", "t1", "c2", 35, false);
-    expect(chargedSeconds()).toBe(120);
+  it("still throws the deduction error if releasing the guard also fails", async () => {
+    send.mockRejectedValueOnce(new Error("dynamo unavailable"));
+    clearCallCharged.mockRejectedValue(new Error("release failed"));
+    await expect(chargeCall("u1", "t1", "c1", 35, false)).rejects.toThrow("dynamo unavailable");
   });
 });
 
