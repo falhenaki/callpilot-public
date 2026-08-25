@@ -1,19 +1,26 @@
-import { getCallsForTask, getTask, listCallingCalls } from "../lib/ddb";
+import {
+  getCallsForTask,
+  getTask,
+  listCallingCalls,
+  listChargePendingCalls,
+} from "../lib/ddb";
 import { endLiveCall, HangupUnsupportedError } from "../lib/elevenlabs";
-import { reconcileTask } from "../lib/sync";
+import { chargePendingCalls, reconcileTask } from "../lib/sync";
 
 // A little grace so we don't cut off exactly at the boundary.
 const GRACE_SECONDS = 10;
 
 /**
- * EventBridge-scheduled monitor (runs ~every minute). Two jobs:
+ * EventBridge-scheduled monitor (runs ~every minute). Three jobs:
  *  1. Hang up any in-progress call that has exceeded its time budget.
  *  2. Drive reconciliation for every active task — so completed, no-answer, and
  *     over-budget calls advance to a report even if no browser is polling.
+ *  3. Charge calls whose deduction never settled, so a failed charge on a
+ *     finished call is recovered instead of lost.
  */
 export async function handler(): Promise<void> {
-  const calls = await listCallingCalls();
-  if (calls.length === 0) return;
+  const [calls, pending] = await Promise.all([listCallingCalls(), listChargePendingCalls()]);
+  if (calls.length === 0 && pending.length === 0) return;
 
   const now = Date.now();
 
@@ -52,4 +59,7 @@ export async function handler(): Promise<void> {
       }
     }),
   );
+
+  // 3. Settle any charge that didn't land when its call finished.
+  if (pending.length > 0) await chargePendingCalls(pending);
 }

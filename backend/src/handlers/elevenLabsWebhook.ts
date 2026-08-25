@@ -1,6 +1,6 @@
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
-import { chargeCall, getAccount } from "../lib/accounts";
+import { chargeCall, chargePendingMarker, getAccount } from "../lib/accounts";
 import {
   findCallByConversationId,
   getCallsForTask,
@@ -69,30 +69,32 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
 
   const failed = data.status === "failed" || data.analysis?.call_successful === "failure";
   const durationSecs = data.metadata?.call_duration_secs;
+  // The account is read before the call is finalized because the finalizing
+  // write carries the pending-charge marker.
+  const task = await getTask(call.taskId);
+  const account = task ? await getAccount(task.userId) : null;
+  const comped = account?.comped ?? false;
+
+  // Marking the charge owed on the same write that finalizes the call is what
+  // keeps it recoverable: if the deduction below fails (or there's no account
+  // record yet), the sweep still sees a call that owes seconds.
   await updateCall(call.taskId, call.callId, {
     status: failed ? "failed" : "completed",
     transcript,
     summary: data.analysis?.transcript_summary,
     durationSecs,
+    ...chargePendingMarker(durationSecs, comped),
     ...(failed && !hasSpeech(transcript) ? { error: "Call was not answered or failed" } : {}),
   });
 
-  const [task, calls] = await Promise.all([getTask(call.taskId), getCallsForTask(call.taskId)]);
-
   // Charge the call's billable time exactly once.
-  if (task && durationSecs) {
-    const account = await getAccount(task.userId);
-    // No account record means we can't tell comped from billable — charging
-    // would upsert a phantom account and burn the once-only guard, so leave the
-    // call uncharged and let the reconciler try again.
-    if (account) {
-      await chargeCall(task.userId, call.taskId, call.callId, durationSecs, account.comped);
-    } else {
-      console.warn(`webhook: no account for ${task.userId}; call ${call.callId} left uncharged`);
-    }
+  if (task) {
+    await chargeCall(task.userId, call.taskId, call.callId, durationSecs, comped);
   }
 
-  // If that was the last outstanding call, generate the report.
+  // If that was the last outstanding call, generate the report. Read after the
+  // update above so this call's own terminal status counts.
+  const calls = await getCallsForTask(call.taskId);
   const allDone = calls.every((c) => TERMINAL_CALL_STATUSES.includes(c.status));
   if (task && task.status === "calling" && allDone) {
     await updateTask(call.taskId, { status: "generating_report" });

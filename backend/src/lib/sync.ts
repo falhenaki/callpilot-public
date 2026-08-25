@@ -1,6 +1,12 @@
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
-import { chargeCall, getAccount } from "./accounts";
-import { getCallsForTask, updateCall, updateTaskIfStatus } from "./ddb";
+import { chargeCall, chargePendingMarker, getAccount } from "./accounts";
+import {
+  clearChargePending,
+  getCallsForTask,
+  getTask,
+  updateCall,
+  updateTaskIfStatus,
+} from "./ddb";
 import { getConversation } from "./elevenlabs";
 import { hasSpeech } from "./transcript";
 import { TERMINAL_CALL_STATUSES, type Call, type Task, type TranscriptTurn } from "./types";
@@ -11,6 +17,11 @@ const lambda = new LambdaClient({});
 // this, treat it as no-answer. STUCK is a safety net past the 10-min agent cap.
 const NO_ANSWER_SECS = 90;
 const STUCK_SECS = 660;
+
+// How long a charge stays retryable. Past this the account it belongs to either
+// exists or never will, and an item that can never settle would otherwise sit in
+// the sweep's scan forever.
+const CHARGE_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export interface ReconcileResult {
   changed: boolean;
@@ -30,10 +41,6 @@ export async function reconcileTask(task: Task, calls: Call[]): Promise<Reconcil
 
   const account = await getAccount(task.userId);
   const comped = account?.comped ?? false;
-  // Same rule as the post-call webhook: with no account record we can't tell
-  // comped from billable, so leave the call uncharged (and the once-only guard
-  // unspent) rather than bill a phantom account.
-  const canCharge = account !== null;
 
   let changed = false;
   const live: Record<string, TranscriptTurn[]> = {};
@@ -66,11 +73,10 @@ export async function reconcileTask(task: Task, calls: Call[]): Promise<Reconcil
                 transcript: conv.transcript,
                 summary: conv.summary,
                 durationSecs: conv.durationSecs,
+                ...chargePendingMarker(conv.durationSecs, comped),
                 ...(hasSpeech(conv.transcript) ? {} : { error: "Call did not complete." }),
               });
-              if (canCharge) {
-                await chargeCall(task.userId, task.taskId, call.callId, conv.durationSecs, comped);
-              }
+              await chargeCall(task.userId, task.taskId, call.callId, conv.durationSecs, comped);
               changed = true;
               return;
             }
@@ -82,13 +88,12 @@ export async function reconcileTask(task: Task, calls: Call[]): Promise<Reconcil
             transcript: conv.transcript,
             summary: conv.summary,
             durationSecs: conv.durationSecs,
+            ...chargePendingMarker(conv.durationSecs, comped),
             ...(conv.failed && !hasSpeech(conv.transcript)
               ? { error: "Call was not answered or failed" }
               : {}),
           });
-          if (canCharge) {
-            await chargeCall(task.userId, task.taskId, call.callId, conv.durationSecs, comped);
-          }
+          await chargeCall(task.userId, task.taskId, call.callId, conv.durationSecs, comped);
           changed = true;
         } catch (err) {
           console.error(`reconcile: call ${call.callId} failed`, err);
@@ -116,4 +121,45 @@ export async function reconcileTask(task: Task, calls: Call[]): Promise<Reconcil
   }
 
   return { changed, live };
+}
+
+/**
+ * Retry calls whose charge never settled — the deduction failed, or the account
+ * wasn't readable when the call finished. Charging is transactional and guarded
+ * by the call item itself, so a retry after an ambiguous failure either charges
+ * a call that was never charged or is refused; it can't double-charge. Driven by
+ * the sweep, which is what makes a terminal-but-unbilled call recoverable.
+ * Retries are bounded by CHARGE_RETRY_WINDOW_MS so a charge that can never
+ * settle is dropped loudly instead of being retried every minute forever.
+ */
+export async function chargePendingCalls(calls: Call[]): Promise<void> {
+  await Promise.all(
+    calls.map(async (call) => {
+      try {
+        const owedSince = new Date(call.updatedAt).getTime();
+        if (Date.now() - owedSince > CHARGE_RETRY_WINDOW_MS) {
+          console.error(
+            `sweep: giving up on the charge for call ${call.callId} (task ${call.taskId}), owed since ${call.updatedAt}`,
+          );
+          await clearChargePending(call.taskId, call.callId);
+          return;
+        }
+        const task = await getTask(call.taskId);
+        if (!task) return;
+        const account = await getAccount(task.userId);
+        const result = await chargeCall(
+          task.userId,
+          call.taskId,
+          call.callId,
+          call.durationSecs,
+          account?.comped ?? false,
+        );
+        if (result === "charged") {
+          console.log(`sweep: charged pending call ${call.callId} (task ${call.taskId})`);
+        }
+      } catch (err) {
+        console.error(`sweep: pending charge failed for ${call.callId}`, err);
+      }
+    }),
+  );
 }

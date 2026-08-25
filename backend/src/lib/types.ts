@@ -115,6 +115,14 @@ export interface Call {
   startedAt?: string;
   /** Set once the call's duration has been deducted from the account balance. */
   charged?: boolean;
+  /** Seconds actually deducted (post-minimum), written with `charged` in one transaction. */
+  chargedSecs?: number;
+  /**
+   * Set on the same write that finalizes a billable call, cleared once the
+   * charge settles. A call left marked is one the sweep must charge — it is how
+   * a charge survives a failed deduction instead of being lost.
+   */
+  chargePending?: boolean;
   transcript?: TranscriptTurn[];
   summary?: string;
   durationSecs?: number;
