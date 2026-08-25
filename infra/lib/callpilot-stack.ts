@@ -4,7 +4,10 @@ import * as cdk from "aws-cdk-lib";
 import * as apigwv2 from "aws-cdk-lib/aws-apigatewayv2";
 import { HttpJwtAuthorizer } from "aws-cdk-lib/aws-apigatewayv2-authorizers";
 import { HttpLambdaIntegration } from "aws-cdk-lib/aws-apigatewayv2-integrations";
+import * as budgets from "aws-cdk-lib/aws-budgets";
 import * as cloudfront from "aws-cdk-lib/aws-cloudfront";
+import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
+import * as cwactions from "aws-cdk-lib/aws-cloudwatch-actions";
 import * as acm from "aws-cdk-lib/aws-certificatemanager";
 import * as cognito from "aws-cdk-lib/aws-cognito";
 import * as origins from "aws-cdk-lib/aws-cloudfront-origins";
@@ -15,13 +18,47 @@ import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as nodejs from "aws-cdk-lib/aws-lambda-nodejs";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as s3deploy from "aws-cdk-lib/aws-s3-deployment";
+import * as sns from "aws-cdk-lib/aws-sns";
+import * as snsSubs from "aws-cdk-lib/aws-sns-subscriptions";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import { Construct } from "constructs";
 import { OpsMonitoring, MonitoredFn } from "./ops-monitoring";
+/**
+ * Runtime secrets live in SSM SecureStrings under `/callpilot/*`, created out
+ * of band (see README → "Secrets"). Only these NAMES are rendered into the
+ * template — never the values — so nothing sensitive lands in CloudFormation,
+ * `cdk.out/`, the CDK assets bucket, the deploy log or the Lambda console, and
+ * rotating a key is a parameter update with no redeploy.
+ *
+ * The list is keyed by the `.env` variable each value is seeded from, and is
+ * the ONE copy: `scripts/put-secrets.mjs` seeds from it and
+ * `scripts/check-secrets.mjs` (the deploy preflight) refuses to deploy while
+ * any name in it is missing from SSM. Add a secret here → seed prod → merge.
+ *
+ * Each function is granted `ssm:GetParameter` on exactly the parameters it
+ * reads; `backend/src/lib/secrets.ts` does the fetching and caching.
+ */
+import SECRET_PARAMS from "./secret-params.json";
 
 const HANDLERS_DIR = path.join(__dirname, "../../backend/src/handlers");
 const FRONTEND_DIST = path.join(__dirname, "../../frontend/dist");
 const LOCK_FILE = path.join(__dirname, "../../package-lock.json");
+
+const OPS_PROJECT = "callpilot";
+const OPS_REPO = "your-org/callpilot";
+
+// ── Cost guardrails (documented in CLAUDE.md — keep the two in sync) ──────
+/** Monthly AWS cost tripwire for account 123456789012; alerts at 50/80/100%. */
+const MONTHLY_BUDGET_USD = 100;
+/** Physical budget name; also the AlarmName budget alerts are filed under. */
+const BUDGET_NAME = "callpilot-monthly-cost";
+/**
+ * IntakeFn invocations in one hour that mean abuse rather than a good day.
+ * /intake is public and unauthenticated and each call drives a paid Claude
+ * turn; the API throttle only caps it at 10 rps (36,000/h), so this is the
+ * real ceiling. Organic use is orders of magnitude below it.
+ */
+const INTAKE_INVOCATIONS_PER_HOUR = 500;
 
 // Real deploys set STRICT_ENV=1 (see .github/workflows/deploy.yml): a missing
 // value must fail synth rather than bake an empty string into the Lambdas —
@@ -59,27 +96,6 @@ function assertNoMissingEnv(): void {
       "CALLPILOT_DOTENV secret — check it still carries every line of .env.example.",
   );
 }
-
-/**
- * Runtime secrets live in SSM SecureStrings under `/callpilot/*`, created out
- * of band (see README → "Secrets"). Only these NAMES are rendered into the
- * template — never the values — so nothing sensitive lands in CloudFormation,
- * `cdk.out/`, the CDK assets bucket, the deploy log or the Lambda console, and
- * rotating a key is a parameter update with no redeploy.
- *
- * Each function is granted `ssm:GetParameter` on exactly the parameters it
- * reads; `backend/src/lib/secrets.ts` does the fetching and caching.
- */
-const SECRET_PARAMS = {
-  anthropicApiKey: "/callpilot/anthropic-api-key",
-  elevenLabsApiKey: "/callpilot/elevenlabs-api-key",
-  elevenLabsWebhookSecret: "/callpilot/elevenlabs-webhook-secret",
-  stripeSecretKey: "/callpilot/stripe-secret-key",
-  stripeWebhookSecret: "/callpilot/stripe-webhook-secret",
-  twilioAuthToken: "/callpilot/twilio-auth-token",
-  adminPromoCode: "/callpilot/admin-promo-code",
-  resendApiKey: "/callpilot/resend-api-key",
-} as const;
 
 export class CallPilotStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -160,7 +176,7 @@ export class CallPilotStack extends cdk.Stack {
     // Only the parameter NAMES travel in the environment; values are fetched at
     // runtime by backend/src/lib/secrets.ts.
     const stripeEnv = {
-      STRIPE_SECRET_KEY_PARAM: SECRET_PARAMS.stripeSecretKey,
+      STRIPE_SECRET_KEY_PARAM: SECRET_PARAMS.STRIPE_SECRET_KEY,
       STRIPE_PRICE_STARTER: stripePriceStarter,
       STRIPE_PRICE_PRO: stripePricePro,
       STRIPE_PRICE_SCALE: stripePriceScale,
@@ -276,21 +292,21 @@ export class CallPilotStack extends cdk.Stack {
     const planFn = makeFn("PlanTaskFn", "planTask.ts", {
       timeout: cdk.Duration.minutes(5),
       environment: {
-        ANTHROPIC_API_KEY_PARAM: SECRET_PARAMS.anthropicApiKey,
+        ANTHROPIC_API_KEY_PARAM: SECRET_PARAMS.ANTHROPIC_API_KEY,
         // planTask now auto-launches the calls after planning.
-        ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.elevenLabsApiKey,
+        ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.ELEVENLABS_API_KEY,
         ELEVENLABS_AGENT_ID: elevenLabsAgentId,
         ELEVENLABS_PHONE_NUMBER_ID: elevenLabsPhoneNumberId,
         ELEVENLABS_SIP_PHONE_NUMBER_ID: elevenLabsSipPhoneNumberId,
       },
     });
-    grantSecrets(planFn, SECRET_PARAMS.anthropicApiKey, SECRET_PARAMS.elevenLabsApiKey);
+    grantSecrets(planFn, SECRET_PARAMS.ANTHROPIC_API_KEY, SECRET_PARAMS.ELEVENLABS_API_KEY);
 
     const reportFn = makeFn("GenerateReportFn", "generateReport.ts", {
       timeout: cdk.Duration.minutes(10),
-      environment: { ANTHROPIC_API_KEY_PARAM: SECRET_PARAMS.anthropicApiKey },
+      environment: { ANTHROPIC_API_KEY_PARAM: SECRET_PARAMS.ANTHROPIC_API_KEY },
     });
-    grantSecrets(reportFn, SECRET_PARAMS.anthropicApiKey);
+    grantSecrets(reportFn, SECRET_PARAMS.ANTHROPIC_API_KEY);
 
     const createTaskFn = makeFn("CreateTaskFn", "createTask.ts", {
       environment: { PLAN_FUNCTION_NAME: planFn.functionName },
@@ -300,42 +316,42 @@ export class CallPilotStack extends cdk.Stack {
     // report, so it needs the ElevenLabs key + report function.
     const getTaskFn = makeFn("GetTaskFn", "getTask.ts", {
       environment: {
-        ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.elevenLabsApiKey,
+        ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.ELEVENLABS_API_KEY,
         REPORT_FUNCTION_NAME: reportFn.functionName,
       },
     });
-    grantSecrets(getTaskFn, SECRET_PARAMS.elevenLabsApiKey);
+    grantSecrets(getTaskFn, SECRET_PARAMS.ELEVENLABS_API_KEY);
 
     const webhookFn = makeFn("ElevenLabsWebhookFn", "elevenLabsWebhook.ts", {
       environment: {
-        ELEVENLABS_WEBHOOK_SECRET_PARAM: SECRET_PARAMS.elevenLabsWebhookSecret,
+        ELEVENLABS_WEBHOOK_SECRET_PARAM: SECRET_PARAMS.ELEVENLABS_WEBHOOK_SECRET,
         REPORT_FUNCTION_NAME: reportFn.functionName,
       },
     });
-    grantSecrets(webhookFn, SECRET_PARAMS.elevenLabsWebhookSecret);
+    grantSecrets(webhookFn, SECRET_PARAMS.ELEVENLABS_WEBHOOK_SECRET);
 
     // Conversational intake (Claude) — short, synchronous turns.
     const intakeFn = makeFn("IntakeFn", "intake.ts", {
       timeout: cdk.Duration.seconds(29),
-      environment: { ANTHROPIC_API_KEY_PARAM: SECRET_PARAMS.anthropicApiKey },
+      environment: { ANTHROPIC_API_KEY_PARAM: SECRET_PARAMS.ANTHROPIC_API_KEY },
     });
-    grantSecrets(intakeFn, SECRET_PARAMS.anthropicApiKey);
+    grantSecrets(intakeFn, SECRET_PARAMS.ANTHROPIC_API_KEY);
 
     // Streams a call's recording from ElevenLabs to the owner.
     const getCallAudioFn = makeFn("GetCallAudioFn", "getCallAudio.ts", {
-      environment: { ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.elevenLabsApiKey },
+      environment: { ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.ELEVENLABS_API_KEY },
     });
-    grantSecrets(getCallAudioFn, SECRET_PARAMS.elevenLabsApiKey);
+    grantSecrets(getCallAudioFn, SECRET_PARAMS.ELEVENLABS_API_KEY);
 
     // Cancel an in-progress call (manual hang up).
     const cancelCallFn = makeFn("CancelCallFn", "cancelCall.ts", {
       environment: {
         TWILIO_ACCOUNT_SID: twilioAccountSid,
-        TWILIO_AUTH_TOKEN_PARAM: SECRET_PARAMS.twilioAuthToken,
+        TWILIO_AUTH_TOKEN_PARAM: SECRET_PARAMS.TWILIO_AUTH_TOKEN,
         REPORT_FUNCTION_NAME: reportFn.functionName,
       },
     });
-    grantSecrets(cancelCallFn, SECRET_PARAMS.twilioAuthToken);
+    grantSecrets(cancelCallFn, SECRET_PARAMS.TWILIO_AUTH_TOKEN);
 
     // Budget monitor — ends calls that exceed their time budget (runs every minute).
     // It Queries the sparse GSI4 index; set SWEEP_SCAN_FALLBACK=true for one
@@ -344,13 +360,13 @@ export class CallPilotStack extends cdk.Stack {
       timeout: cdk.Duration.minutes(2),
       environment: {
         TWILIO_ACCOUNT_SID: twilioAccountSid,
-        TWILIO_AUTH_TOKEN_PARAM: SECRET_PARAMS.twilioAuthToken,
-        ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.elevenLabsApiKey,
+        TWILIO_AUTH_TOKEN_PARAM: SECRET_PARAMS.TWILIO_AUTH_TOKEN,
+        ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.ELEVENLABS_API_KEY,
         REPORT_FUNCTION_NAME: reportFn.functionName,
         SWEEP_SCAN_FALLBACK: process.env.SWEEP_SCAN_FALLBACK ?? "false",
       },
     });
-    grantSecrets(sweepCallsFn, SECRET_PARAMS.twilioAuthToken, SECRET_PARAMS.elevenLabsApiKey);
+    grantSecrets(sweepCallsFn, SECRET_PARAMS.TWILIO_AUTH_TOKEN, SECRET_PARAMS.ELEVENLABS_API_KEY);
     const sweepDlq = new sqs.Queue(this, "SweepDlq", {
       retentionPeriod: cdk.Duration.days(14),
     });
@@ -367,17 +383,17 @@ export class CallPilotStack extends cdk.Stack {
     const checkoutFn = makeFn("CreateCheckoutFn", "createCheckout.ts", {
       environment: { ...stripeEnv, APP_URL: appUrl },
     });
-    grantSecrets(checkoutFn, SECRET_PARAMS.stripeSecretKey);
+    grantSecrets(checkoutFn, SECRET_PARAMS.STRIPE_SECRET_KEY);
 
     const portalFn = makeFn("CreatePortalFn", "createPortal.ts", {
       environment: { ...stripeEnv, APP_URL: appUrl },
     });
-    grantSecrets(portalFn, SECRET_PARAMS.stripeSecretKey);
+    grantSecrets(portalFn, SECRET_PARAMS.STRIPE_SECRET_KEY);
 
     const promoFn = makeFn("RedeemPromoFn", "redeemPromo.ts", {
-      environment: { ADMIN_PROMO_CODE_PARAM: SECRET_PARAMS.adminPromoCode },
+      environment: { ADMIN_PROMO_CODE_PARAM: SECRET_PARAMS.ADMIN_PROMO_CODE },
     });
-    grantSecrets(promoFn, SECRET_PARAMS.adminPromoCode);
+    grantSecrets(promoFn, SECRET_PARAMS.ADMIN_PROMO_CODE);
 
     // Scheduling (one-time + recurring cron).
     const createScheduleFn = makeFn("CreateScheduleFn", "createSchedule.ts");
@@ -400,9 +416,9 @@ export class CallPilotStack extends cdk.Stack {
       ],
     });
     const stripeWebhookFn = makeFn("StripeWebhookFn", "stripeWebhook.ts", {
-      environment: { ...stripeEnv, STRIPE_WEBHOOK_SECRET_PARAM: SECRET_PARAMS.stripeWebhookSecret },
+      environment: { ...stripeEnv, STRIPE_WEBHOOK_SECRET_PARAM: SECRET_PARAMS.STRIPE_WEBHOOK_SECRET },
     });
-    grantSecrets(stripeWebhookFn, SECRET_PARAMS.stripeSecretKey, SECRET_PARAMS.stripeWebhookSecret);
+    grantSecrets(stripeWebhookFn, SECRET_PARAMS.STRIPE_SECRET_KEY, SECRET_PARAMS.STRIPE_WEBHOOK_SECRET);
 
     // OAuth discovery + RFC 7591 dynamic client registration for MCP clients.
     // Mints real Cognito app clients, so it needs CreateUserPoolClient.
@@ -428,22 +444,22 @@ export class CallPilotStack extends cdk.Stack {
         USER_POOL_ID: userPool.userPoolId,
         COGNITO_DOMAIN_BASE: authDomain.baseUrl(),
         APP_URL: "https://callpilot.example.com",
-        ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.elevenLabsApiKey,
+        ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.ELEVENLABS_API_KEY,
         TWILIO_ACCOUNT_SID: twilioAccountSid,
-        TWILIO_AUTH_TOKEN_PARAM: SECRET_PARAMS.twilioAuthToken,
+        TWILIO_AUTH_TOKEN_PARAM: SECRET_PARAMS.TWILIO_AUTH_TOKEN,
         PLAN_FUNCTION_NAME: planFn.functionName,
         REPORT_FUNCTION_NAME: reportFn.functionName,
       },
     });
-    grantSecrets(mcpFn, SECRET_PARAMS.elevenLabsApiKey, SECRET_PARAMS.twilioAuthToken);
+    grantSecrets(mcpFn, SECRET_PARAMS.ELEVENLABS_API_KEY, SECRET_PARAMS.TWILIO_AUTH_TOKEN);
 
     // Cognito custom message trigger (Resend email delivery)
     const cognitoCustomMessageFn = makeFn("CognitoCustomMessageFn", "cognitoCustomMessage.ts", {
       timeout: cdk.Duration.seconds(10),
       memorySize: 256,
-      environment: { RESEND_API_KEY_PARAM: SECRET_PARAMS.resendApiKey },
+      environment: { RESEND_API_KEY_PARAM: SECRET_PARAMS.RESEND_API_KEY },
     });
-    grantSecrets(cognitoCustomMessageFn, SECRET_PARAMS.resendApiKey);
+    grantSecrets(cognitoCustomMessageFn, SECRET_PARAMS.RESEND_API_KEY);
     // Wire the Lambda to Cognito
     const cfnUserPool = userPool.node.defaultChild as cdk.aws_cognito.CfnUserPool;
     cfnUserPool.lambdaConfig = {
@@ -455,6 +471,134 @@ export class CallPilotStack extends cdk.Stack {
       action: "lambda:InvokeFunction",
       sourceArn: userPool.userPoolArn,
     });
+
+    // ── Cost guardrails ──────────────────────────────────────────────────
+    // The shared ops topic every alarm in this stack ends up on (OpsMonitoring
+    // resolves the same ARN by convention).
+    const opsAlertsTopicArn = `arn:aws:sns:${this.region}:${this.account}:ops-alerts`;
+
+    // AWS Budgets can only notify an SNS topic whose access policy names
+    // budgets.amazonaws.com. ops-alerts is owned by another stack
+    // (your-org/ops) and has no policy resource of its own, so
+    // attaching one from here would replace its default policy and risk
+    // silencing the whole fleet's alerting. The budget gets its own topic, and
+    // BudgetAlertFn forwards from there into ops-alerts.
+    const budgetTopic = new sns.Topic(this, "BudgetAlertsTopic", {
+      topicName: "callpilot-budget-alerts",
+      displayName: "CallPilot budget alerts",
+    });
+    // Conditions are AWS's documented confused-deputy pair for this path
+    // (cost-management/latest/userguide/budgets-sns-policy.html).
+    const budgetTopicPolicy = budgetTopic.addToResourcePolicy(
+      new cdk.aws_iam.PolicyStatement({
+        sid: "AllowBudgetsPublish",
+        principals: [new cdk.aws_iam.ServicePrincipal("budgets.amazonaws.com")],
+        actions: ["sns:Publish"],
+        resources: [budgetTopic.topicArn],
+        conditions: {
+          StringEquals: { "aws:SourceAccount": this.account },
+          ArnLike: { "aws:SourceArn": `arn:aws:budgets::${this.account}:*` },
+        },
+      }),
+    );
+
+    // Budgets publishes plain text; triage expects CloudWatch-alarm JSON. See
+    // backend/src/handlers/budgetAlert.ts.
+    // A budget alert that exhausts Lambda's async retries would otherwise be
+    // dropped, which is the exact failure this path exists to prevent — park it
+    // in a DLQ instead and alarm on the queue (see allFns below). The same queue
+    // takes SNS-side delivery failures.
+    const budgetAlertDlq = new sqs.Queue(this, "BudgetAlertDlq", {
+      retentionPeriod: cdk.Duration.days(14),
+    });
+    const budgetAlertFn = makeFn("BudgetAlertFn", "budgetAlert.ts", {
+      memorySize: 256,
+      timeout: cdk.Duration.seconds(30),
+      deadLetterQueue: budgetAlertDlq,
+      environment: {
+        OPS_ALERTS_TOPIC_ARN: opsAlertsTopicArn,
+        OPS_PROJECT,
+        OPS_REPO,
+        BUDGET_NAME,
+      },
+    });
+    budgetAlertFn.addToRolePolicy(
+      new cdk.aws_iam.PolicyStatement({
+        actions: ["sns:Publish"],
+        resources: [opsAlertsTopicArn],
+      }),
+    );
+    budgetTopic.addSubscription(
+      new snsSubs.LambdaSubscription(budgetAlertFn, { deadLetterQueue: budgetAlertDlq }),
+    );
+
+    // Monthly cost tripwire. This is an ACCOUNT-wide budget (123456789012 is
+    // shared with the rest of the fleet) and it only sees AWS spend — the
+    // Anthropic, ElevenLabs and Twilio bills are outside AWS entirely, which is
+    // why the intake-rate alarm below exists as the fast proxy for those.
+    // Credits and refunds are excluded so the tripwire tracks real usage rather
+    // than what is left after promotional credit is applied.
+    const thresholds = [50, 80, 100].map((threshold) => ({
+      notification: {
+        notificationType: "ACTUAL",
+        comparisonOperator: "GREATER_THAN",
+        threshold,
+        thresholdType: "PERCENTAGE",
+      },
+      subscribers: [{ subscriptionType: "SNS", address: budgetTopic.topicArn }],
+    }));
+    const budget = new budgets.CfnBudget(this, "MonthlyCostBudget", {
+      budget: {
+        budgetName: BUDGET_NAME,
+        budgetType: "COST",
+        timeUnit: "MONTHLY",
+        budgetLimit: { amount: MONTHLY_BUDGET_USD, unit: "USD" },
+        costTypes: { includeCredit: false, includeRefund: false },
+      },
+      notificationsWithSubscribers: [
+        ...thresholds,
+        // Forecast crossing the cap is the one that arrives while there is
+        // still a month left to do something about it.
+        {
+          notification: {
+            notificationType: "FORECASTED",
+            comparisonOperator: "GREATER_THAN",
+            threshold: 100,
+            thresholdType: "PERCENTAGE",
+          },
+          subscribers: [{ subscriptionType: "SNS", address: budgetTopic.topicArn }],
+        },
+      ],
+    });
+    // AWS Budgets validates that it may publish to the topic at CREATE time,
+    // but the budget only references the topic ARN — CloudFormation sees no
+    // dependency on the separate TopicPolicy resource and is free to create the
+    // budget first, failing the deploy non-deterministically.
+    if (budgetTopicPolicy.policyDependable) {
+      budget.node.addDependency(budgetTopicPolicy.policyDependable);
+    }
+
+    // Cost data lags hours behind reality, so the budget alone can't catch a
+    // scripted abuser mid-run. Invocation rate on the public /intake endpoint
+    // is the same signal available in minutes.
+    const intakeLogGroup = `/aws/lambda/${intakeFn.functionName}`;
+    new cloudwatch.Alarm(this, "IntakeRateAlarm", {
+      alarmName: `${OPS_PROJECT}-IntakeFn-invocation-rate`,
+      alarmDescription: JSON.stringify({
+        project: OPS_PROJECT,
+        repo: OPS_REPO,
+        fn: "IntakeFn",
+        kind: "invocation-rate",
+        logGroup: intakeLogGroup,
+      }),
+      metric: intakeFn.metricInvocations({ period: cdk.Duration.hours(1), statistic: "Sum" }),
+      threshold: INTAKE_INVOCATIONS_PER_HOUR,
+      evaluationPeriods: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    }).addAlarmAction(
+      new cwactions.SnsAction(sns.Topic.fromTopicArn(this, "OpsAlertsTopic", opsAlertsTopicArn)),
+    );
 
     // Every-minute scheduled functions tolerate a couple of transient errors
     // per period so a single blip doesn't open a bug issue.
@@ -493,14 +637,19 @@ export class CallPilotStack extends cdk.Stack {
       { fn: runSchedulesFn, name: "RunSchedulesFn", errorsPerPeriod: 3, dlq: scheduleTickDlq, scheduleRatePerHour: 60 },
       { fn: mcpAuthFn, name: "McpAuthFn" },
       { fn: mcpFn, name: "McpFn" },
+      // If the budget forwarder breaks, budget alerts vanish silently.
+      { fn: budgetAlertFn, name: "BudgetAlertFn", dlq: budgetAlertDlq },
     ];
     for (const { fn } of allFns) {
+      // The budget forwarder is monitored like the rest but never reads or
+      // writes the table — it only republishes to SNS.
+      if (fn === budgetAlertFn) continue;
       table.grantReadWriteData(fn);
     }
 
     new OpsMonitoring(this, "Ops", {
-      project: "callpilot",
-      repo: "your-org/callpilot",
+      project: OPS_PROJECT,
+      repo: OPS_REPO,
       // Node runtime: console.error / runtime invoke errors log an ERROR level.
       runtimeDefaultPattern: '?"ERROR" ?"Task timed out"',
       functions: allFns,

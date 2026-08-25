@@ -18,17 +18,11 @@
 import { readFileSync } from "node:fs";
 import { GetParameterCommand, PutParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 
-// Keep in sync with SECRET_PARAMS in infra/lib/callpilot-stack.ts.
-const PARAMS = {
-  ANTHROPIC_API_KEY: "/callpilot/anthropic-api-key",
-  ELEVENLABS_API_KEY: "/callpilot/elevenlabs-api-key",
-  ELEVENLABS_WEBHOOK_SECRET: "/callpilot/elevenlabs-webhook-secret",
-  STRIPE_SECRET_KEY: "/callpilot/stripe-secret-key",
-  STRIPE_WEBHOOK_SECRET: "/callpilot/stripe-webhook-secret",
-  TWILIO_AUTH_TOKEN: "/callpilot/twilio-auth-token",
-  ADMIN_PROMO_CODE: "/callpilot/admin-promo-code",
-  RESEND_API_KEY: "/callpilot/resend-api-key",
-};
+// The one list of secrets — shared with the CDK stack (infra/lib/callpilot-stack.ts)
+// and the deploy preflight (scripts/check-secrets.mjs), so they cannot drift.
+// Add a key there → run this against prod → THEN merge; the preflight refuses
+// to deploy while any name in the list is missing from SSM.
+import PARAMS from "../infra/lib/secret-params.json" with { type: "json" };
 
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(`--${name}`);
