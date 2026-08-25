@@ -61,6 +61,15 @@ export class CallPilotStack extends cdk.Stack {
       partitionKey: { name: "GSI3PK", type: dynamodb.AttributeType.STRING },
       sortKey: { name: "GSI3SK", type: dynamodb.AttributeType.STRING },
     });
+    // Sparse index over calls that are in flight right now (budget monitor).
+    // ddb.ts writes GSI4PK/GSI4SK only while a call's status is "calling" and
+    // removes them on the terminal update, so this index stays tiny and the
+    // every-minute sweep costs the same no matter how big the table gets.
+    table.addGlobalSecondaryIndex({
+      indexName: "GSI4",
+      partitionKey: { name: "GSI4PK", type: dynamodb.AttributeType.STRING },
+      sortKey: { name: "GSI4SK", type: dynamodb.AttributeType.STRING },
+    });
 
     // ── Secrets / config (from .env; use Secrets Manager in production) ──
     const anthropicApiKey = requireEnv("ANTHROPIC_API_KEY");
@@ -253,6 +262,8 @@ export class CallPilotStack extends cdk.Stack {
     });
 
     // Budget monitor — ends calls that exceed their time budget (runs every minute).
+    // It Queries the sparse GSI4 index; set SWEEP_SCAN_FALLBACK=true for one
+    // deploy to fall back to the old full-table Scan if live calls need catching.
     const sweepCallsFn = makeFn("SweepCallsFn", "sweepCalls.ts", {
       timeout: cdk.Duration.minutes(2),
       environment: {
@@ -260,6 +271,7 @@ export class CallPilotStack extends cdk.Stack {
         TWILIO_AUTH_TOKEN: twilioAuthToken,
         ELEVENLABS_API_KEY: elevenLabsApiKey,
         REPORT_FUNCTION_NAME: reportFn.functionName,
+        SWEEP_SCAN_FALLBACK: process.env.SWEEP_SCAN_FALLBACK ?? "false",
       },
     });
     const sweepDlq = new sqs.Queue(this, "SweepDlq", {

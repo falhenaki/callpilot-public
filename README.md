@@ -38,7 +38,7 @@ API Gateway (HTTP API)  ──[JWT authorizer on all /me, /tasks, /intake, /bill
 - **Cognito** handles sign-up/sign-in (email + password, email-verified). API Gateway's JWT authorizer validates the token before any authed Lambda runs; data is scoped to the user's `sub`.
 - **Stripe** handles subscriptions (Checkout + Customer Portal); the webhook keeps the local `tier`/`callQuota` in sync and resets `callsUsed` on each new billing period.
 - **ElevenLabs Agents Platform** handles the realtime voice loop (STT → LLM → TTS) via its **native Twilio integration** — no long-lived websocket compute, so everything stays serverless.
-- **AWS**: Lambda (Node 20), DynamoDB (single table + 2 GSIs), API Gateway HTTP API, Cognito, S3 + CloudFront, all in CDK (TypeScript).
+- **AWS**: Lambda (Node 20), DynamoDB (single table + 4 GSIs), API Gateway HTTP API, Cognito, S3 + CloudFront, all in CDK (TypeScript).
 
 ## Prerequisites
 
@@ -112,7 +112,7 @@ npm run dev
 |---|---|---|---|
 | Account | `USER#<sub>` | `ACCOUNT` | `GSI2` (`STRIPE#<customerId>`) — Stripe webhook lookup |
 | Task | `TASK#<taskId>` | `META` | `GSI1` (`USER#<sub>`, `createdAt`) — list a user's tasks |
-| Call | `TASK#<taskId>` | `CALL#<callId>` | `GSI2` (`CONV#<conversationId>`) — ElevenLabs webhook lookup |
+| Call | `TASK#<taskId>` | `CALL#<callId>` | `GSI2` (`CONV#<conversationId>`) — ElevenLabs webhook lookup; `GSI4` (`CALL_ACTIVE`, `startedAt`) — sparse, in-flight calls only, for the budget sweep |
 | Report | `TASK#<taskId>` | `REPORT` | — |
 
 Plans → quota: Starter 10, Pro 100, Scale 1,000 calls/month; comped = unlimited. One call = one business dialed; quota is charged in `startTask` only for calls that actually launch.
