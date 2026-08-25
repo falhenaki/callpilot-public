@@ -1,35 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { normalizeBusinesses, normalizePhone, validateTaskInput } from "./createTask";
-
-describe("normalizePhone", () => {
-  it("strips human formatting from a NANP number", () => {
-    expect(normalizePhone("+1-202-555-0117")).toBe("+12025550117");
-    expect(normalizePhone("(202) 555-0117")).toBe("+12025550117");
-    expect(normalizePhone("202.555.0117")).toBe("+12025550117");
-    expect(normalizePhone("  +1 (202) 555 0117  ")).toBe("+12025550117");
-  });
-
-  it("assumes US/Canada only for a bare 10-digit number", () => {
-    expect(normalizePhone("2025550117")).toBe("+12025550117");
-    expect(normalizePhone("12025550117")).toBe("+12025550117");
-  });
-
-  it("keeps a non-US country code instead of forcing +1", () => {
-    // Regression guard: Saudi numbers must survive normalization intact —
-    // rewriting them to +1 dials a wrong (and billable) US number.
-    expect(normalizePhone("+966 50 123 4567")).toBe("+966501234567");
-    expect(normalizePhone("+966-11-234-5678")).toBe("+966112345678");
-    expect(normalizePhone("+44 20 7946 0958")).toBe("+442079460958");
-    expect(normalizePhone("+49 30 901820")).toBe("+4930901820");
-  });
-
-  it("returns an empty string when there is nothing dialable", () => {
-    expect(normalizePhone("")).toBe("");
-    expect(normalizePhone("   ")).toBe("");
-    expect(normalizePhone("call the front desk")).toBe("");
-    expect(normalizePhone(undefined as unknown as string)).toBe("");
-  });
-});
+// normalizePhone itself is covered at its home module in lib/phone.test.ts;
+// these cases are about what createTask does with it.
+import { normalizeBusinesses, validateTaskInput } from "./createTask";
 
 describe("normalizeBusinesses", () => {
   it("trims names and normalizes phone numbers", () => {
