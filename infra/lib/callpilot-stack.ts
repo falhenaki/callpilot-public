@@ -64,7 +64,12 @@ export class CallPilotStack extends cdk.Stack {
       partitionKey: { name: "PK", type: dynamodb.AttributeType.STRING },
       sortKey: { name: "SK", type: dynamodb.AttributeType.STRING },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
-      removalPolicy: cdk.RemovalPolicy.DESTROY, // dev/MVP — switch to RETAIN for prod
+      // Real customer data: every account, task, transcript, promo redemption
+      // and Stripe linkage. Survive stack deletes and replacing updates, refuse
+      // an API/console delete, and keep 35 days of point-in-time restore.
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      deletionProtection: true,
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
     });
     // List tasks by recency.
     table.addGlobalSecondaryIndex({
@@ -151,7 +156,10 @@ export class CallPilotStack extends cdk.Stack {
         requireDigits: true,
       },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
-      removalPolicy: cdk.RemovalPolicy.DESTROY, // dev/MVP
+      // Deleting the pool deletes every login — keep it on stack delete and
+      // block an accidental API/console delete too.
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      deletionProtection: true,
     });
 
     const userPoolClient = userPool.addClient("WebClient", {
