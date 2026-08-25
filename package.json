@@ -11,8 +11,8 @@
     "dev": "npm -w frontend run dev",
     "build": "npm -w frontend run build",
     "typecheck": "node scripts/check-transcript-sync.mjs && npm -w backend run typecheck && npm -w infra run typecheck && npm -w frontend run typecheck",
-    "test": "npm -w backend run test",
     "synth": "npm -w infra run synth",
-    "deploy": "npm -w infra run deploy"
+    "deploy": "npm -w infra run deploy",
+    "test": "npm -w backend run test"
   }
 }

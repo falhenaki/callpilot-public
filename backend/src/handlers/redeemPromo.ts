@@ -53,7 +53,9 @@ export async function handler(
         tier: "comped",
         secondsQuota: TIER_SECONDS.comped,
         comped: true,
-        resetUsage: true,
+        // Each admin redemption is deliberately its own grant — re-running it
+        // must be able to restore a comp that later drifted off.
+        resetUsageFor: `ADMIN_COMP#${new Date().toISOString()}`,
       });
       return json(200, { ok: true, tier: "comped" });
     }
@@ -89,7 +91,8 @@ export async function handler(
       tier: "trial",
       secondsQuota: quota,
       comped: false,
-      resetUsage: account.tier !== "trial",
+      // Keyed by code, so re-running a redemption can't wipe usage twice.
+      resetUsageFor: account.tier !== "trial" ? `PROMO#${promo.code}` : undefined,
     });
 
     return json(200, {

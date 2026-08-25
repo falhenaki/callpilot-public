@@ -1,9 +1,10 @@
 import { getCallsForTask, getReport, getTask } from "./ddb";
+import { UserFacingError } from "./errors";
 import { reconcileTask } from "./sync";
 import type { Call, Report, Task } from "./types";
 
-export class TaskNotFoundError extends Error {}
-export class TaskForbiddenError extends Error {}
+export class TaskNotFoundError extends UserFacingError {}
+export class TaskForbiddenError extends UserFacingError {}
 
 export interface TaskBundle {
   task: Task;

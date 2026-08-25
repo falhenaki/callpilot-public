@@ -325,13 +325,16 @@ export function buildMcpServer(identity: AuthIdentity): McpServer {
       title: "Cancel an in-progress call",
       description:
         "Hang up one in-progress call of a task (call ids come from get_task). If it was the " +
-        "task's last live call, the report starts generating.",
+        "task's last live call, the report starts generating. A call placed over the SIP trunk " +
+        "cannot be ended early; the tool says so and the call stays live.",
       inputSchema: { task_id: z.string(), call_id: z.string() },
     },
     async (args) => {
       try {
         const result = await cancelCallForUser(userId, args.task_id, args.call_id);
-        return text(result.alreadyEnded ? "That call had already ended." : "Call cancelled.");
+        if (result.alreadyEnded) return text("That call had already ended.");
+        if (result.hangupUnsupported) return errText(result.message ?? "The call could not be ended.");
+        return text("Call cancelled.");
       } catch (e) {
         if (
           e instanceof TaskNotFoundError ||
