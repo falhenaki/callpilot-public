@@ -99,6 +99,10 @@ vi.mock("./ddb", () => ({
   findCallByConversationId: vi.fn(async () => callItem("c1")),
 }));
 
+// The webhook secret now comes from SSM at runtime, not the environment, so
+// stub the fetch rather than let the test reach for a real parameter.
+vi.mock("./secrets", () => ({ getElevenLabsWebhookSecret: async () => "whsec" }));
+
 vi.mock("./elevenlabs", () => ({
   getConversation: h.getConversation,
   verifyWebhookSignature: () => true,
