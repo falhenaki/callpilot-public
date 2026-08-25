@@ -4,6 +4,7 @@ import {
   GetCommand,
   TransactWriteCommand,
 } from "@aws-sdk/lib-dynamodb";
+import { UserFacingError } from "./errors";
 
 const TABLE_NAME = process.env.TABLE_NAME ?? "";
 
@@ -35,8 +36,8 @@ export function normalizePromoCode(code: string): string {
   return code.trim().toUpperCase();
 }
 
-export class PromoExhaustedError extends Error {}
-export class PromoAlreadyRedeemedError extends Error {}
+export class PromoExhaustedError extends UserFacingError {}
+export class PromoAlreadyRedeemedError extends UserFacingError {}
 
 export async function getPromoCode(code: string): Promise<PromoCode | null> {
   const res = await doc.send(
