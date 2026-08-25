@@ -1,6 +1,7 @@
 import { getAccount, secondsRemaining } from "./accounts";
 import { getCallsForTask, updateCall, updateTask } from "./ddb";
 import { sipTrunkAvailable, startOutboundCall, type TelephonyProvider } from "./elevenlabs";
+import { userMessage } from "./errors";
 import type { Task } from "./types";
 
 function substitute(template: string, businessName: string): string {
@@ -104,10 +105,12 @@ export async function launchTaskCalls(task: Task): Promise<void> {
       });
       launched += 1;
     } catch (err) {
+      // The provider's response is logged, not shown: `call.error` renders in
+      // the UI, so it holds copy rather than an ElevenLabs/Twilio payload.
       console.error(`launchTaskCalls: call ${call.callId} failed`, err);
       await updateCall(task.taskId, call.callId, {
         status: "failed",
-        error: err instanceof Error ? err.message : "Failed to start call",
+        error: userMessage(err, "We couldn't connect this call. Please try again."),
       });
     }
   }

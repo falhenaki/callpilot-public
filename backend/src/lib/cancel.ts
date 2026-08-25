@@ -1,12 +1,13 @@
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { getCallsForTask, getTask, updateCall, updateTaskIfStatus } from "./ddb";
 import { endLiveCall, HangupUnsupportedError } from "./elevenlabs";
+import { UserFacingError } from "./errors";
 import { TaskForbiddenError, TaskNotFoundError } from "./taskRead";
 import { TERMINAL_CALL_STATUSES } from "./types";
 
 const lambda = new LambdaClient({});
 
-export class CallNotFoundError extends Error {}
+export class CallNotFoundError extends UserFacingError {}
 
 export interface CancelResult {
   ok: true;
