@@ -151,8 +151,7 @@ export async function putCall(call: Call): Promise<void> {
     new PutCommand({
       TableName: TABLE_NAME,
       Item: {
-        PK: `TASK#${call.taskId}`,
-        SK: `CALL#${call.callId}`,
+        ...callKey(call.taskId, call.callId),
         type: "call",
         ...(call.status === "calling" ? activeCallKeys(call.startedAt ?? call.createdAt) : {}),
         ...call,
@@ -179,7 +178,7 @@ export async function updateCall(
   await doc.send(
     new UpdateCommand({
       TableName: TABLE_NAME,
-      Key: { PK: `TASK#${taskId}`, SK: `CALL#${callId}` },
+      Key: callKey(taskId, callId),
       ...buildUpdate({ ...attrs, ...extra, updatedAt: now }, remove),
     }),
   );
@@ -247,23 +246,77 @@ async function scanCallingCalls(): Promise<Call[]> {
 }
 
 /**
- * Mark a call as charged exactly once. Returns true if this caller won the race
- * (so it should deduct the duration); false if it was already charged.
+ * Calls whose charge never settled (`chargePending`), for the sweep to retry.
+ * A call only owes a charge once it is terminal, and terminal calls have left
+ * the sparse in-flight index, so there is no GSI4 partition to query here — a
+ * filtered Scan is the lookup.
  */
-export async function markCallCharged(taskId: string, callId: string): Promise<boolean> {
+export async function listChargePendingCalls(): Promise<Call[]> {
+  const items: Item[] = [];
+  let ExclusiveStartKey: Record<string, unknown> | undefined;
+  do {
+    const res = await doc.send(
+      new ScanCommand({
+        TableName: TABLE_NAME,
+        FilterExpression: "#type = :call AND chargePending = :true",
+        ExpressionAttributeNames: { "#type": "type" },
+        ExpressionAttributeValues: { ":call": "call", ":true": true },
+        ExclusiveStartKey,
+      }),
+    );
+    items.push(...(res.Items ?? []));
+    ExclusiveStartKey = res.LastEvaluatedKey;
+  } while (ExclusiveStartKey);
+  return items.map((i) => clean<Call>(i));
+}
+
+/**
+ * Primary key of a call item. Exported so `chargeCall` can put the call and the
+ * account into one transaction without duplicating the key layout.
+ */
+export function callKey(taskId: string, callId: string) {
+  return { PK: `TASK#${taskId}`, SK: `CALL#${callId}` };
+}
+
+/**
+ * Clear the pending-charge marker on a call whose billing is settled — charged,
+ * already charged, or never billable. `attribute_exists` keeps a stale key from
+ * upserting a phantom call item.
+ */
+export async function clearChargePending(taskId: string, callId: string): Promise<void> {
   try {
     await doc.send(
       new UpdateCommand({
         TableName: TABLE_NAME,
-        Key: { PK: `TASK#${taskId}`, SK: `CALL#${callId}` },
-        UpdateExpression: "SET charged = :true",
-        ConditionExpression: "attribute_not_exists(charged) OR charged = :false",
-        ExpressionAttributeValues: { ":true": true, ":false": false },
+        Key: callKey(taskId, callId),
+        UpdateExpression: "REMOVE chargePending",
+        ConditionExpression: "attribute_exists(SK)",
       }),
     );
-    return true;
   } catch (err) {
-    if (err instanceof Error && err.name === "ConditionalCheckFailedException") return false;
+    if (err instanceof Error && err.name === "ConditionalCheckFailedException") return;
+    throw err;
+  }
+}
+
+/**
+ * Give up on a charge that can never settle. Drops the retry marker so the call
+ * leaves the sweep, but stamps `chargeWrittenOff` on the item so the forfeited
+ * seconds stay auditable in the table rather than living only in a log line.
+ */
+export async function writeOffChargePending(taskId: string, callId: string): Promise<void> {
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: callKey(taskId, callId),
+        UpdateExpression: "SET chargeWrittenOff = :now REMOVE chargePending",
+        ConditionExpression: "attribute_exists(SK)",
+        ExpressionAttributeValues: { ":now": new Date().toISOString() },
+      }),
+    );
+  } catch (err) {
+    if (err instanceof Error && err.name === "ConditionalCheckFailedException") return;
     throw err;
   }
 }

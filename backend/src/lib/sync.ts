@@ -1,6 +1,12 @@
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
-import { billableSeconds, getAccount, incrementSecondsUsed } from "./accounts";
-import { getCallsForTask, markCallCharged, updateCall, updateTaskIfStatus } from "./ddb";
+import { chargeCall, chargePendingMarker, getAccount } from "./accounts";
+import {
+  getCallsForTask,
+  getTask,
+  updateCall,
+  updateTaskIfStatus,
+  writeOffChargePending,
+} from "./ddb";
 import { getConversation } from "./elevenlabs";
 import { hasSpeech } from "./transcript";
 import { TERMINAL_CALL_STATUSES, type Call, type Task, type TranscriptTurn } from "./types";
@@ -12,6 +18,16 @@ const lambda = new LambdaClient({});
 const NO_ANSWER_SECS = 90;
 const STUCK_SECS = 660;
 
+// How long a charge stays retryable. Past this the account it belongs to either
+// exists or never will, and an item that can never settle would otherwise sit in
+// the sweep's scan forever.
+const CHARGE_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+// The pending set is unbounded (a bad deploy can strand a whole batch), and each
+// retry is a transaction plus two reads, so fan out a few at a time rather than
+// all at once — the sweep shares its table capacity with live calls.
+const CHARGE_RETRY_CONCURRENCY = 5;
+
 export interface ReconcileResult {
   changed: boolean;
   /** Partial transcripts for calls still in progress, keyed by callId (live view). */
@@ -20,10 +36,10 @@ export interface ReconcileResult {
 
 /**
  * Reconcile a task's in-flight calls against ElevenLabs. Completed calls get
- * their transcript/summary stored, are marked done, and have their actual
- * duration deducted from the account (once). In-progress calls return their
- * partial transcript for a live view. When every call is terminal, report
- * generation is kicked off. Safe to run on every poll.
+ * their transcript/summary stored, are marked done, and have their billable
+ * duration deducted from the account (once, via `chargeCall`). In-progress
+ * calls return their partial transcript for a live view. When every call is
+ * terminal, report generation is kicked off. Safe to run on every poll.
  */
 export async function reconcileTask(task: Task, calls: Call[]): Promise<ReconcileResult> {
   if (task.status !== "calling") return { changed: false, live: {} };
@@ -62,11 +78,10 @@ export async function reconcileTask(task: Task, calls: Call[]): Promise<Reconcil
                 transcript: conv.transcript,
                 summary: conv.summary,
                 durationSecs: conv.durationSecs,
+                ...chargePendingMarker(conv.durationSecs, comped),
                 ...(hasSpeech(conv.transcript) ? {} : { error: "Call did not complete." }),
               });
-              if (!comped && conv.durationSecs && (await markCallCharged(task.taskId, call.callId))) {
-                await incrementSecondsUsed(task.userId, billableSeconds(conv.durationSecs));
-              }
+              await chargeCall(task.userId, task.taskId, call.callId, conv.durationSecs, comped);
               changed = true;
               return;
             }
@@ -78,14 +93,12 @@ export async function reconcileTask(task: Task, calls: Call[]): Promise<Reconcil
             transcript: conv.transcript,
             summary: conv.summary,
             durationSecs: conv.durationSecs,
+            ...chargePendingMarker(conv.durationSecs, comped),
             ...(conv.failed && !hasSpeech(conv.transcript)
               ? { error: "Call was not answered or failed" }
               : {}),
           });
-          // Charge the actual call time exactly once.
-          if (!comped && conv.durationSecs && (await markCallCharged(task.taskId, call.callId))) {
-            await incrementSecondsUsed(task.userId, conv.durationSecs);
-          }
+          await chargeCall(task.userId, task.taskId, call.callId, conv.durationSecs, comped);
           changed = true;
         } catch (err) {
           console.error(`reconcile: call ${call.callId} failed`, err);
@@ -113,4 +126,56 @@ export async function reconcileTask(task: Task, calls: Call[]): Promise<Reconcil
   }
 
   return { changed, live };
+}
+
+/**
+ * Retry calls whose charge never settled — the deduction failed, or the account
+ * wasn't readable when the call finished. Charging is transactional and guarded
+ * by the call item itself, so a retry after an ambiguous failure either charges
+ * a call that was never charged or is refused; it can't double-charge. Driven by
+ * the sweep, which is what makes a terminal-but-unbilled call recoverable.
+ * Retries are bounded by CHARGE_RETRY_WINDOW_MS so a charge that can never
+ * settle is dropped loudly instead of being retried every minute forever.
+ */
+export async function chargePendingCalls(calls: Call[]): Promise<void> {
+  const queue = [...calls];
+  const workers = Math.min(CHARGE_RETRY_CONCURRENCY, queue.length);
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      for (let call = queue.shift(); call; call = queue.shift()) {
+        await settlePendingCall(call);
+      }
+    }),
+  );
+}
+
+async function settlePendingCall(call: Call): Promise<void> {
+  try {
+    const owedSince = new Date(call.updatedAt).getTime();
+    if (Date.now() - owedSince > CHARGE_RETRY_WINDOW_MS) {
+      // Forfeited revenue: alarmed on this literal, and stamped on the call
+      // item by writeOffChargePending so it can be found again afterwards.
+      console.error(
+        `sweep: BILLING WRITE-OFF — giving up on the charge for call ${call.callId} ` +
+          `(task ${call.taskId}), ${call.durationSecs ?? 0}s owed since ${call.updatedAt}`,
+      );
+      await writeOffChargePending(call.taskId, call.callId);
+      return;
+    }
+    const task = await getTask(call.taskId);
+    if (!task) return;
+    const account = await getAccount(task.userId);
+    const result = await chargeCall(
+      task.userId,
+      call.taskId,
+      call.callId,
+      call.durationSecs,
+      account?.comped ?? false,
+    );
+    if (result === "charged") {
+      console.log(`sweep: charged pending call ${call.callId} (task ${call.taskId})`);
+    }
+  } catch (err) {
+    console.error(`sweep: pending charge failed for ${call.callId}`, err);
+  }
 }
