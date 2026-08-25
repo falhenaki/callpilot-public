@@ -5,10 +5,12 @@ A web app that makes phone calls to businesses on your behalf using an AI voice 
 **How it works (3 steps):**
 
 1. **Describe the task** — an interactive, chat-style intake where Claude asks clarifying follow-ups (with clickable options) until it has the goal, the questions, and the businesses + numbers to call.
-2. **The AI makes the calls** — one outbound call per business via ElevenLabs Conversational AI + Twilio. The agent gathers prices, availability, and can politely haggle.
+2. **The AI makes the calls** — one outbound call per business via ElevenLabs Conversational AI. Creating the task plans *and* launches the calls; there is no separate "start" step. The agent gathers prices, availability, and can politely haggle.
 3. **You get a report** — Claude reads the transcripts and writes a comparison report with a recommendation, so you just decide.
 
-No download — it's a web app. Accounts via **Cognito**, subscriptions via **Stripe** (10 / 100 / 1,000 calls a month, plus Enterprise-by-quote), and an admin promo code that comps an account.
+Calls can also be **scheduled** (one-off or recurring cron), and the whole thing is exposed as a **remote MCP server** so Claude (or any MCP client) can place and follow calls for you.
+
+No download — it's a web app. Accounts via **Cognito**, subscriptions via **Stripe** (call *minutes* per month, plus Enterprise-by-quote), plus promo codes that grant trial minutes or comp an account outright.
 
 ## Architecture
 
@@ -16,36 +18,53 @@ No download — it's a web app. Accounts via **Cognito**, subscriptions via **St
 React SPA (S3 + CloudFront)  ──auth──►  Cognito User Pool
         │
         ▼
-API Gateway (HTTP API)  ──[JWT authorizer on all /me, /tasks, /intake, /billing routes]
+API Gateway (HTTP API)  ──[JWT authorizer on all /me, /tasks, /schedules, /billing routes]
         │
-        ├── POST /intake ─────────────► intake ── Claude (clarifying Q&A → finalized task)
-        ├── GET  /me ─────────────────► getMe  (account + call quota)
-        ├── POST /tasks ──────────────► createTask ──async──► planTask ── Claude (plan)
-        ├── GET  /tasks ──────────────► listTasks (scoped to the user)
-        ├── GET  /tasks/{id} ─────────► getTask                 │
-        ├── POST /tasks/{id}/start ───► startTask ──► ElevenLabs Agents ──► Twilio ──► 📞
-        │        (checks quota, charges 1 per business called)  │
-        ├── POST /billing/checkout ───► Stripe Checkout    DynamoDB (single table)
-        ├── POST /billing/portal ─────► Stripe Customer Portal
-        ├── POST /billing/promo ──────► redeem admin comp code
-        ├── POST /webhooks/stripe ────► stripeWebhook (sync subscription + reset monthly quota)
-        └── POST /webhooks/elevenlabs ► webhook ◄── ElevenLabs post-call transcript
-                                          │ (all calls done)
-                                          └──async──► generateReport ── Claude (report)
+        ├── POST /intake ─────────────────► intake ── Claude (clarifying Q&A → finalized task)
+        │        (public + throttled — anonymous visitors can draft a call)
+        ├── GET  /me ─────────────────────► getMe (account + minute balance)
+        ├── PUT  /me/profile ─────────────► updateProfile (name / callback number / knowledge)
+        ├── POST /tasks ──────────────────► createTask ──async──► planTask ── Claude (plan)
+        │        (checks the minute balance)                          │
+        ├── GET  /tasks ──────────────────► listTasks (scoped to the user)   └──► ElevenLabs Agents
+        ├── GET  /tasks/{taskId} ─────────► getTask (also reconciles in-flight calls)   │
+        ├── GET  /tasks/{taskId}/calls/{callId}/audio ──► getCallAudio (recording)     ▼
+        ├── POST /tasks/{taskId}/calls/{callId}/cancel ─► cancelCall (hang up)
+        │                                                        Twilio │ SIP trunk ──► 📞
+        ├── POST /schedules ──────────────► createSchedule (one-off or cron; Pro+)
+        ├── GET  /schedules ──────────────► listSchedules
+        ├── DELETE /schedules/{scheduleId} ► deleteSchedule
+        ├── POST /billing/checkout ───────► Stripe Checkout       DynamoDB (single table)
+        ├── POST /billing/portal ─────────► Stripe Customer Portal
+        ├── POST /billing/promo ──────────► redeemPromo (admin comp code or a trial code)
+        ├── GET  /.well-known/oauth-protected-resource[/{proxy+}] ─┐
+        ├── GET  /.well-known/oauth-authorization-server[/{proxy+}]├► mcpAuth (OAuth discovery)
+        ├── GET  /.well-known/openid-configuration ────────────────┤
+        ├── POST /oauth/register ─────────────────────────────────┘ (RFC 7591 DCR, throttled)
+        ├── POST|GET|DELETE /mcp ─────────► mcp (MCP server; verifies tokens in-Lambda)
+        ├── POST /webhooks/stripe ────────► stripeWebhook (sync subscription + reset the balance)
+        └── POST /webhooks/elevenlabs ────► elevenLabsWebhook ◄── ElevenLabs post-call transcript
+                                              │ (charges the call, then: all calls done?)
+                                              └──async──► generateReport ── Claude (report)
+
+EventBridge (every minute) ──► sweepCalls   (ends over-budget calls, reconciles active tasks)
+EventBridge (every minute) ──► runSchedules (fires due schedules ──► planTask)
 ```
 
-- **Claude (`claude-opus-4-8`)** drives the conversational intake, plans each task, and writes the report (structured output via `messages.parse` + zod).
-- **Cognito** handles sign-up/sign-in (email + password, email-verified). API Gateway's JWT authorizer validates the token before any authed Lambda runs; data is scoped to the user's `sub`.
-- **Stripe** handles subscriptions (Checkout + Customer Portal); the webhook keeps the local `tier`/`callQuota` in sync and resets `callsUsed` on each new billing period.
-- **ElevenLabs Agents Platform** handles the realtime voice loop (STT → LLM → TTS) via its **native Twilio integration** — no long-lived websocket compute, so everything stays serverless.
-- **AWS**: Lambda (Node 20), DynamoDB (single table + 2 GSIs), API Gateway HTTP API, Cognito, S3 + CloudFront, all in CDK (TypeScript).
+- **Claude** drives the conversational intake (`claude-haiku-4-5`), plans each task and writes the report (`claude-opus-4-8`, structured output via `messages.parse` + zod).
+- **Cognito** handles sign-up/sign-in (email + password, email-verified). API Gateway's JWT authorizer validates the token before any authed Lambda runs; data is scoped to the user's `sub`. A hosted domain (`callpilot-login`) serves `/oauth2/*` for MCP connectors only — the web app uses its own login UI.
+- **Stripe** handles subscriptions (Checkout + Customer Portal); the webhook keeps the local `tier`/`secondsQuota` in sync and resets `secondsUsed` on each new billing period.
+- **ElevenLabs Agents Platform** handles the realtime voice loop (STT → LLM → TTS) over one of two telephony paths — its native **Twilio** integration, or a **SIP trunk** for calls that must navigate a phone menu (see [Telephony](#telephony-twilio-vs-sip-trunk)). No long-lived websocket compute, so everything stays serverless.
+- **MCP**: the same backend is exposed as a remote Model Context Protocol server at `POST /mcp` (stateless Streamable HTTP), with OAuth discovery + dynamic client registration so any MCP client can connect. See [`docs/mcp/REQUIREMENTS.md`](docs/mcp/REQUIREMENTS.md).
+- **AWS**: Lambda (Node 20, arm64), DynamoDB (single table + 3 GSIs), API Gateway HTTP API, Cognito, EventBridge, SQS (DLQs for the scheduled Lambdas), S3 + CloudFront, CloudWatch alarms — all in CDK (TypeScript).
 
 ## Prerequisites
 
 - Node.js 20+, an AWS account with CDK bootstrapped (`npx cdk bootstrap`)
 - An **Anthropic API key**
 - An **ElevenLabs** account with Conversational AI (Agents), and a **Twilio** phone number
-- A **Stripe** account (test mode is fine) with three recurring monthly **Prices** — one each for the 10 / 100 / 1,000-call plans
+- Optional: a **SIP trunk** number imported into ElevenLabs — required only if you want the agent to key its way through phone menus (DTMF does not work over Twilio Native)
+- A **Stripe** account (test mode is fine) with three recurring monthly **Prices** — one each for the Starter / Pro / Scale plans
 
 ### Stripe setup
 
@@ -53,9 +72,18 @@ API Gateway (HTTP API)  ──[JWT authorizer on all /me, /tasks, /intake, /bill
 2. Copy your **secret key** (`sk_test_…`) into `STRIPE_SECRET_KEY`.
 3. After the first deploy, add a webhook endpoint in **Stripe → Developers → Webhooks** pointing at the `StripeWebhookUrl` output, subscribed to `checkout.session.completed`, `invoice.paid`, `customer.subscription.updated`, and `customer.subscription.deleted`. Copy its **signing secret** (`whsec_…`) into `STRIPE_WEBHOOK_SECRET` and redeploy.
 
-### Admin promo code
+Starter checkout starts a **7-day free trial** (the card is collected but not charged). While trialing, the account gets a reduced balance (`STARTER_TRIAL_SECONDS = 600`, i.e. 10 minutes); the full Starter bundle is granted when the first payment lands.
 
-`ADMIN_PROMO_CODE` in `.env` is the code that comps an account (unlimited calls, bypasses Stripe). A strong default is in `.env.example` — **change it to your own**. Redeem it in-app under **Billing → "Have a code?"**. It's compared with a constant-time check and never returned to the client.
+### Promo codes
+
+Two kinds, both redeemed at **Billing → "Have a code?"** (`POST /billing/promo`):
+
+- **Admin comp code** — `ADMIN_PROMO_CODE` in `.env`. Comps an account outright (unlimited minutes, bypasses Stripe). A strong default is in `.env.example` — **change it to your own**. It's compared with a constant-time check and never returned to the client.
+- **Trial codes** — DynamoDB items minted out of band with `scripts/create-promo.mjs`, each granting a fixed bundle of minutes with a redemption cap and expiry. Redemption is transactional (one marker per redeemer), so a code can't be double-spent or over-redeemed. They only apply to accounts without an active plan.
+
+```sh
+AWS_PROFILE=callpilot node scripts/create-promo.mjs --code FRIEND-TRIAL --minutes 60 --max-uses 1
+```
 
 ## Setup
 
@@ -63,8 +91,9 @@ API Gateway (HTTP API)  ──[JWT authorizer on all /me, /tasks, /intake, /bill
 
 1. Create an agent in **ElevenLabs → Agents**. Voice/LLM defaults are fine — CallPilot overrides the prompt per call.
 2. In the agent's **Security** settings, enable overrides for **System prompt** and **First message** (required — calls are rejected otherwise).
-3. Import your Twilio number under **Agents → Phone numbers** (ElevenLabs walks you through the Twilio SID/token). Note the **phone number ID**.
-4. In **Settings → Webhooks**, create a **post-call webhook** (you'll fill in the URL after the first deploy) and note the **HMAC secret**.
+3. Import your Twilio number under **Agents → Phone numbers** (ElevenLabs walks you through the Twilio SID/token). Note the **phone number ID** → `ELEVENLABS_PHONE_NUMBER_ID`.
+4. Optional: import a **SIP trunk** number the same way and put its id in `ELEVENLABS_SIP_PHONE_NUMBER_ID`. Leave it unset and every call goes over Twilio — menu-guarded numbers stay unreachable.
+5. In **Settings → Webhooks**, create a **post-call webhook** (you'll fill in the URL after the first deploy) and note the **HMAC secret**.
 
 ### 2. Configure secrets
 
@@ -99,12 +128,12 @@ npm run build
 npm run deploy
 ```
 
-Open the `WebUrl` output — that's your app. Sign up, redeem the admin promo code on the Billing page (or subscribe via Stripe test card `4242 4242 4242 4242`), then create a task.
+Open the `WebUrl` output — that's your app. Sign up, redeem the admin promo code on the Billing page (or subscribe via Stripe test card `4242 4242 4242 4242`), then create a task. The `McpUrl` output is the MCP endpoint to hand to an MCP client.
 
 ### Local frontend dev
 
 ```sh
-# same three VITE_ vars as above in frontend/.env.local
+# same VITE_ vars as above in frontend/.env.local
 npm run dev
 ```
 
@@ -116,14 +145,57 @@ npm run dev
 | Task | `TASK#<taskId>` | `META` | `GSI1` (`USER#<sub>`, `createdAt`) — list a user's tasks |
 | Call | `TASK#<taskId>` | `CALL#<callId>` | `GSI2` (`CONV#<conversationId>`) — ElevenLabs webhook lookup |
 | Report | `TASK#<taskId>` | `REPORT` | — |
+| Schedule | `USER#<sub>` | `SCHED#<scheduleId>` | `GSI3` (`SCHED_DUE`, `nextRunAt`) — due schedules for the tick |
+| Promo code | `PROMO#<CODE>` | `META` | — |
+| Promo redemption | `PROMO#<CODE>` | `USER#<sub>` | — |
 
-Plans → quota: Starter 10, Pro 100, Scale 1,000 calls/month; comped = unlimited. One call = one business dialed; quota is charged in `startTask` only for calls that actually launch.
+Three GSIs: **GSI1** lists a user's tasks by recency, **GSI2** does both webhook lookups (Stripe customer → account, ElevenLabs conversation → call), **GSI3** finds active schedules whose next run is due.
 
-Task lifecycle: `planning → ready → calling → generating_report → completed` (or `failed`).
+Task lifecycle: `planning → calling → generating_report → completed` (or `failed`). Call lifecycle: `pending → calling → completed | failed` — there is no separate `canceled` status, so a call you hang up via `cancelCall` (or one the sweeper kills for exceeding its budget) ends as `failed`, or as `completed` if reconciliation finds it had already produced a conversation.
+
+## Plans & billing (call minutes)
+
+Billing is **per second of call time**, not per call. Constants live in `backend/src/lib/accounts.ts`:
+
+| Tier | Minutes / period | Numbers per task | Scheduling |
+|---|---|---|---|
+| `none` (new account) | 0 — no calls until a plan or promo code | — | — |
+| `trial` (promo code) | whatever the code granted | 1 | no |
+| Starter, trialing | 10 (`STARTER_TRIAL_SECONDS = 600`s) | 1 | no |
+| Starter | 60 | 1 | no |
+| Pro | 180 | 5 | yes |
+| Scale | 800 | 10 | yes |
+| Comped (admin code) | unlimited | 10 | yes |
+
+- A **token** is 5 minutes (`TOKEN_SECONDS = 300`) — plans grant whole tokens.
+- Each call is charged `max(MIN_BILLABLE_SECONDS, actual seconds)` — a 2-minute minimum, so a 40-second call still counts as 2 minutes.
+- The balance is charged **when a call completes** (from the post-call webhook, or from reconciliation if the webhook never arrives) — never up front. `createTask` only checks that a balance exists; `launchTaskCalls` splits the remaining balance across the task's pending calls and gives each one a time budget the sweeper enforces.
+- Redeeming a trial code puts the account on tier `trial` with the bundle the code was minted with; a second code stacks on top of any unused trial minutes rather than resetting usage.
+
+## Telephony: Twilio vs SIP trunk
+
+Two outbound paths, chosen per task in `backend/src/lib/calls.ts`:
+
+- **`twilio`** — ElevenLabs' native Twilio integration. The default, and the number people see on caller ID. Calls can be hung up mid-flight (Twilio REST), so per-call time budgets are enforceable.
+- **`sip_trunk`** — used only when the planner sets `expectsPhoneMenu` on the plan, because **DTMF only works here**. On Twilio Native, keypad presses never reach the far end: `play_keypad_touch_tone` reports success while the IVR sits unresponsive, and ElevenLabs' own docs say out-of-band DTMF is ignored for Twilio Native calls. A phone menu is unnavigable on Twilio at any setting.
+
+The trade-off: a SIP-trunk call **cannot be ended early** (no provider hangup API), so it runs to the agent's own 600-second cap. CallPilot therefore only takes the trunk when a full-length call is already affordable (comped, or a per-call budget ≥ the cap) — otherwise it stays on Twilio and accepts that the menu will defeat the agent, because overspending someone's balance is the worse failure. With `ELEVENLABS_SIP_PHONE_NUMBER_ID` unset, everything goes over Twilio.
+
+## Schedules
+
+Pro-and-above accounts can schedule calls (`canSchedule`), one-off (`runAt`) or recurring (`cron` + IANA timezone). A `runSchedules` Lambda ticks every minute off EventBridge, queries GSI3 for due schedules, spawns a task through the normal create → plan → call path, then advances the schedule to its next occurrence (or deactivates a one-off). With `rememberPrevious`, the previous run's call summaries are fed to the planner as context, so a recurring check-in call picks up where the last one left off. Schedules for accounts that have dropped below Pro are skipped and advanced rather than fired.
+
+## MCP server
+
+`POST /mcp` is a stateless Streamable HTTP MCP server exposing the same capabilities as the web app: `create_call_task`, `get_task`, `list_tasks`, `cancel_call`, `get_account`, `update_profile`, `create_schedule`, `list_schedules`, `delete_schedule`.
+
+Auth is standard MCP OAuth: an unauthenticated request gets a `401` whose `WWW-Authenticate` header points at `/.well-known/oauth-protected-resource`, the client discovers the authorization server via `/.well-known/oauth-authorization-server`, registers itself through `POST /oauth/register` (RFC 7591 dynamic client registration, which mints a real Cognito app client), and signs the user in through the Cognito hosted domain. The `/mcp` route deliberately has **no** gateway authorizer — tokens are verified in-Lambda (`backend/src/lib/mcpAuth.ts`) so the 401-with-metadata handshake works and DCR-minted clients pass. `/oauth/register` is throttled to 1 rps. The in-app **Connect AI** page shows the URL to paste into a client. Full spec: [`docs/mcp/REQUIREMENTS.md`](docs/mcp/REQUIREMENTS.md).
 
 ## Notes & known limitations (MVP)
 
 - **Secrets in env vars**: keys are passed to Lambdas as plaintext env vars from `.env`. For production move them to Secrets Manager / SSM and grant read access instead.
-- **Stuck calls**: if ElevenLabs never delivers a post-call webhook (rare), a task can stay in `calling`. A scheduled sweeper Lambda that polls the ElevenLabs conversation API would fix this.
-- **Concurrency**: `startTask` dials all businesses back-to-back; ElevenLabs/Twilio handle the parallel calls.
-- The voice agent is instructed to identify itself as an AI when asked and never to commit to purchases/bookings unless the task explicitly authorizes it. Check local regulations on automated/recorded calls for your region before real-world use.
+- **Stuck calls**: covered by the every-minute `sweepCalls` Lambda, which reconciles active tasks against the ElevenLabs conversation API — so a missing post-call webhook no longer strands a task in `calling`.
+- **SIP-trunk budgets aren't enforceable**: there is no hangup API for a trunk call, so a call on that path runs to the agent's 600s cap. `chooseProvider` only takes the trunk when that's affordable, and the sweeper logs loudly if it ever ends up unable to enforce a budget.
+- **Concurrency**: `launchTaskCalls` dials all businesses back-to-back; ElevenLabs/Twilio handle the parallel calls.
+- The voice agent is instructed to identify itself as an AI when asked and never to commit to purchases/bookings unless the task explicitly authorizes it. Disclosure is forced automatically for destinations in the EU/EEA (`backend/src/lib/compliance.ts`) and cannot be stripped by a client. Check local regulations on automated/recorded calls for your region before real-world use.
+- Outbound-calling scripts in `scripts/` place **real calls** and refuse to run in CI or non-interactively without `--yes`.
