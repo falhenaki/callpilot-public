@@ -75,19 +75,32 @@ describe("verifyWebhookSignature", () => {
   const secret = "whsec_test";
   const body = JSON.stringify({ type: "post_call_transcription", event_timestamp: 1 });
 
+  // The replay window is asserted at its exact edges, so the clock is frozen:
+  // deriving `now` from the wall clock would let a slow runner drift a case
+  // across the boundary and flake.
+  const NOW_MS = Date.parse("2026-08-20T12:00:00.000Z");
+  const now = Math.floor(NOW_MS / 1000);
+  const WINDOW_SECS = 30 * 60;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW_MS);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   function sign(rawBody: string, timestamp: number, withSecret = secret): string {
     const hmac = createHmac("sha256", withSecret).update(`${timestamp}.${rawBody}`).digest("hex");
     return `t=${timestamp},v0=${hmac}`;
   }
 
-  const now = () => Math.floor(Date.now() / 1000);
-
   it("accepts a freshly signed payload", () => {
-    expect(verifyWebhookSignature(body, sign(body, now()), secret)).toBe(true);
+    expect(verifyWebhookSignature(body, sign(body, now), secret)).toBe(true);
   });
 
   it("tolerates whitespace around the header segments", () => {
-    const header = sign(body, now()).replace(",", ", ");
+    const header = sign(body, now).replace(",", ", ");
     expect(verifyWebhookSignature(body, header, secret)).toBe(true);
   });
 
@@ -96,37 +109,40 @@ describe("verifyWebhookSignature", () => {
     expect(verifyWebhookSignature(body, "", secret)).toBe(false);
     expect(verifyWebhookSignature(body, "garbage", secret)).toBe(false);
     // Timestamp present, signature missing.
-    expect(verifyWebhookSignature(body, `t=${now()}`, secret)).toBe(false);
+    expect(verifyWebhookSignature(body, `t=${now}`, secret)).toBe(false);
     // Signature present, timestamp missing.
     expect(verifyWebhookSignature(body, "v0=deadbeef", secret)).toBe(false);
     // Non-numeric timestamp must not slip through the age check as NaN.
-    expect(verifyWebhookSignature(body, sign(body, now()).replace(/^t=\d+/, "t=later"), secret)).toBe(
+    expect(verifyWebhookSignature(body, sign(body, now).replace(/^t=\d+/, "t=later"), secret)).toBe(
       false,
     );
   });
 
-  it("rejects a stale timestamp beyond the 30-minute replay window", () => {
-    const stale = now() - 31 * 60;
-    expect(verifyWebhookSignature(body, sign(body, stale), secret)).toBe(false);
-    // …and a timestamp far enough in the future to be equally suspect.
-    const future = now() + 31 * 60;
-    expect(verifyWebhookSignature(body, sign(body, future), secret)).toBe(false);
+  it("accepts a timestamp on the last second of the replay window", () => {
+    expect(verifyWebhookSignature(body, sign(body, now - WINDOW_SECS), secret)).toBe(true);
+    expect(verifyWebhookSignature(body, sign(body, now + WINDOW_SECS), secret)).toBe(true);
   });
 
-  it("accepts a timestamp inside the replay window", () => {
-    expect(verifyWebhookSignature(body, sign(body, now() - 29 * 60), secret)).toBe(true);
+  it("rejects a timestamp one second past the replay window", () => {
+    expect(verifyWebhookSignature(body, sign(body, now - WINDOW_SECS - 1), secret)).toBe(false);
+    // A future timestamp is equally suspect — the age check is absolute.
+    expect(verifyWebhookSignature(body, sign(body, now + WINDOW_SECS + 1), secret)).toBe(false);
+  });
+
+  it("rejects a plainly stale timestamp", () => {
+    expect(verifyWebhookSignature(body, sign(body, now - 24 * 60 * 60), secret)).toBe(false);
   });
 
   it("rejects a signature made with the wrong secret", () => {
-    expect(verifyWebhookSignature(body, sign(body, now(), "whsec_other"), secret)).toBe(false);
+    expect(verifyWebhookSignature(body, sign(body, now, "whsec_other"), secret)).toBe(false);
   });
 
   it("rejects a payload that was modified after signing", () => {
-    const header = sign(body, now());
+    const header = sign(body, now);
     expect(verifyWebhookSignature(`${body} `, header, secret)).toBe(false);
   });
 
   it("rejects a signature of the wrong length without throwing", () => {
-    expect(verifyWebhookSignature(body, `t=${now()},v0=abc123`, secret)).toBe(false);
+    expect(verifyWebhookSignature(body, `t=${now},v0=abc123`, secret)).toBe(false);
   });
 });
