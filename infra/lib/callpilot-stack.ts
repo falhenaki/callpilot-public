@@ -23,14 +23,36 @@ const HANDLERS_DIR = path.join(__dirname, "../../backend/src/handlers");
 const FRONTEND_DIST = path.join(__dirname, "../../frontend/dist");
 const LOCK_FILE = path.join(__dirname, "../../package-lock.json");
 
+// Real deploys set STRICT_ENV=1 (see .github/workflows/deploy.yml): a missing
+// secret must fail synth rather than bake an empty string into the Lambdas —
+// that deploys green and only surfaces later as runtime errors on live traffic
+// (broken billing / calls). Without the flag — plain `npm run synth` locally,
+// no .env — it stays a warning so local work isn't blocked.
+const STRICT_ENV = process.env.STRICT_ENV === "1";
+const missingEnv: string[] = [];
+
 function requireEnv(name: string): string {
   const value = process.env[name];
   if (!value) {
-    // Allow `cdk synth` without secrets; deploys should set them via .env.
-    console.warn(`⚠️  Missing env var ${name} — Lambdas will fail at runtime until it is set and redeployed.`);
+    if (STRICT_ENV) {
+      // Collected, not thrown here: one deploy should report every missing var,
+      // not send you round the loop one variable at a time.
+      missingEnv.push(name);
+    } else {
+      console.warn(`⚠️  Missing env var ${name} — Lambdas will fail at runtime until it is set and redeployed.`);
+    }
     return "";
   }
   return value;
+}
+
+function assertNoMissingEnv(): void {
+  if (missingEnv.length === 0) return;
+  throw new Error(
+    `Missing required env var(s): ${missingEnv.join(", ")}. ` +
+      "Refusing to deploy empty secrets (STRICT_ENV=1). In CI these come from the " +
+      "CALLPILOT_DOTENV secret — check it still carries every line of .env.example.",
+  );
 }
 
 export class CallPilotStack extends cdk.Stack {
@@ -80,6 +102,7 @@ export class CallPilotStack extends cdk.Stack {
     const adminPromoCode = requireEnv("ADMIN_PROMO_CODE");
     const twilioAccountSid = requireEnv("TWILIO_ACCOUNT_SID");
     const twilioAuthToken = requireEnv("TWILIO_AUTH_TOKEN");
+    assertNoMissingEnv();
 
     const stripeEnv = {
       STRIPE_SECRET_KEY: stripeSecretKey,

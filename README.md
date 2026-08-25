@@ -74,6 +74,8 @@ cp .env.example .env   # then fill in all values
 
 > For production, move these into AWS Secrets Manager; `.env` → Lambda env vars keeps the MVP simple.
 
+A missing value is only a warning during a local `npm run synth`/`npm run deploy`, so you can synth without a populated `.env`. The deploy workflow sets `STRICT_ENV=1`, which turns it into a synth error listing every missing var — an empty secret baked into the Lambdas would otherwise deploy green and only show up as broken billing/calls on live traffic. Set `STRICT_ENV=1` locally too when you want the same check.
+
 ### 3. Install & deploy
 
 ```sh
