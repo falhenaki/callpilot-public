@@ -23,15 +23,63 @@ const HANDLERS_DIR = path.join(__dirname, "../../backend/src/handlers");
 const FRONTEND_DIST = path.join(__dirname, "../../frontend/dist");
 const LOCK_FILE = path.join(__dirname, "../../package-lock.json");
 
+// Real deploys set STRICT_ENV=1 (see .github/workflows/deploy.yml): a missing
+// value must fail synth rather than bake an empty string into the Lambdas —
+// that deploys green and only surfaces later as runtime errors on live traffic
+// (broken billing / calls). Without the flag — plain `npm run synth` locally,
+// no .env — it stays a warning so local work isn't blocked.
+const STRICT_ENV = process.env.STRICT_ENV === "1";
+const missingEnv: string[] = [];
+
+/**
+ * Non-secret config (price ids, agent / phone-number ids, account sids) still
+ * travels through `.env` into Lambda environments. Credentials do NOT — see
+ * SECRET_PARAMS below.
+ */
 function requireEnv(name: string): string {
   const value = process.env[name];
   if (!value) {
-    // Allow `cdk synth` without secrets; deploys should set them via .env.
-    console.warn(`⚠️  Missing env var ${name} — Lambdas will fail at runtime until it is set and redeployed.`);
+    if (STRICT_ENV) {
+      // Collected, not thrown here: one deploy should report every missing var,
+      // not send you round the loop one variable at a time.
+      missingEnv.push(name);
+    } else {
+      console.warn(`⚠️  Missing env var ${name} — Lambdas will fail at runtime until it is set and redeployed.`);
+    }
     return "";
   }
   return value;
 }
+
+function assertNoMissingEnv(): void {
+  if (missingEnv.length === 0) return;
+  throw new Error(
+    `Missing required env var(s): ${missingEnv.join(", ")}. ` +
+      "Refusing to deploy an empty config (STRICT_ENV=1). In CI these come from the " +
+      "CALLPILOT_DOTENV secret — check it still carries every line of .env.example.",
+  );
+}
+
+/**
+ * Runtime secrets live in SSM SecureStrings under `/callpilot/*`, created out
+ * of band (see README → "Secrets"). Only these NAMES are rendered into the
+ * template — never the values — so nothing sensitive lands in CloudFormation,
+ * `cdk.out/`, the CDK assets bucket, the deploy log or the Lambda console, and
+ * rotating a key is a parameter update with no redeploy.
+ *
+ * Each function is granted `ssm:GetParameter` on exactly the parameters it
+ * reads; `backend/src/lib/secrets.ts` does the fetching and caching.
+ */
+const SECRET_PARAMS = {
+  anthropicApiKey: "/callpilot/anthropic-api-key",
+  elevenLabsApiKey: "/callpilot/elevenlabs-api-key",
+  elevenLabsWebhookSecret: "/callpilot/elevenlabs-webhook-secret",
+  stripeSecretKey: "/callpilot/stripe-secret-key",
+  stripeWebhookSecret: "/callpilot/stripe-webhook-secret",
+  twilioAuthToken: "/callpilot/twilio-auth-token",
+  adminPromoCode: "/callpilot/admin-promo-code",
+  resendApiKey: "/callpilot/resend-api-key",
+} as const;
 
 export class CallPilotStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -42,7 +90,16 @@ export class CallPilotStack extends cdk.Stack {
       partitionKey: { name: "PK", type: dynamodb.AttributeType.STRING },
       sortKey: { name: "SK", type: dynamodb.AttributeType.STRING },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
-      removalPolicy: cdk.RemovalPolicy.DESTROY, // dev/MVP — switch to RETAIN for prod
+      // Short-lived items (e.g. processed-webhook-event markers) set `ttl` to
+      // an epoch-seconds expiry and DynamoDB reaps them. Distinct from the ISO
+      // `expiresAt` on promo codes, which TTL ignores (it only reads numbers).
+      timeToLiveAttribute: "ttl",
+      // Real customer data: every account, task, transcript, promo redemption
+      // and Stripe linkage. Survive stack deletes and replacing updates, refuse
+      // an API/console delete, and keep 35 days of point-in-time restore.
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      deletionProtection: true,
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
     });
     // List tasks by recency.
     table.addGlobalSecondaryIndex({
@@ -61,28 +118,49 @@ export class CallPilotStack extends cdk.Stack {
       partitionKey: { name: "GSI3PK", type: dynamodb.AttributeType.STRING },
       sortKey: { name: "GSI3SK", type: dynamodb.AttributeType.STRING },
     });
+    // Sparse index over calls that are in flight right now (budget monitor).
+    // ddb.ts writes GSI4PK/GSI4SK only while a call's status is "calling" and
+    // removes them on the terminal update, so this index stays tiny and the
+    // every-minute sweep costs the same no matter how big the table gets.
+    table.addGlobalSecondaryIndex({
+      indexName: "GSI4",
+      partitionKey: { name: "GSI4PK", type: dynamodb.AttributeType.STRING },
+      sortKey: { name: "GSI4SK", type: dynamodb.AttributeType.STRING },
+    });
 
-    // ── Secrets / config (from .env; use Secrets Manager in production) ──
-    const anthropicApiKey = requireEnv("ANTHROPIC_API_KEY");
-    const elevenLabsApiKey = requireEnv("ELEVENLABS_API_KEY");
+    // ── Non-secret config (from .env) ────────────────────────────────────
     const elevenLabsAgentId = requireEnv("ELEVENLABS_AGENT_ID");
     const elevenLabsPhoneNumberId = requireEnv("ELEVENLABS_PHONE_NUMBER_ID");
     // Optional: SIP-trunk number used for calls that must navigate a phone menu
     // (DTMF is silently dropped on the Twilio native integration). Unset = every
     // call goes over Twilio and menu-guarded numbers stay unreachable.
     const elevenLabsSipPhoneNumberId = process.env.ELEVENLABS_SIP_PHONE_NUMBER_ID ?? "";
-    const elevenLabsWebhookSecret = requireEnv("ELEVENLABS_WEBHOOK_SECRET");
-    const stripeSecretKey = requireEnv("STRIPE_SECRET_KEY");
-    const stripeWebhookSecret = requireEnv("STRIPE_WEBHOOK_SECRET");
     const stripePriceStarter = requireEnv("STRIPE_PRICE_STARTER");
     const stripePricePro = requireEnv("STRIPE_PRICE_PRO");
     const stripePriceScale = requireEnv("STRIPE_PRICE_SCALE");
-    const adminPromoCode = requireEnv("ADMIN_PROMO_CODE");
     const twilioAccountSid = requireEnv("TWILIO_ACCOUNT_SID");
-    const twilioAuthToken = requireEnv("TWILIO_AUTH_TOKEN");
+    assertNoMissingEnv();
 
+    // ── Secret access ────────────────────────────────────────────────────
+    // Grant a function read access to exactly the SSM parameters it needs.
+    const grantSecrets = (fn: nodejs.NodejsFunction, ...params: string[]) => {
+      fn.addToRolePolicy(
+        new cdk.aws_iam.PolicyStatement({
+          actions: ["ssm:GetParameter"],
+          resources: params.map((name) =>
+            cdk.Arn.format(
+              { service: "ssm", resource: "parameter", resourceName: name.replace(/^\//, "") },
+              this,
+            ),
+          ),
+        }),
+      );
+    };
+
+    // Only the parameter NAMES travel in the environment; values are fetched at
+    // runtime by backend/src/lib/secrets.ts.
     const stripeEnv = {
-      STRIPE_SECRET_KEY: stripeSecretKey,
+      STRIPE_SECRET_KEY_PARAM: SECRET_PARAMS.stripeSecretKey,
       STRIPE_PRICE_STARTER: stripePriceStarter,
       STRIPE_PRICE_PRO: stripePricePro,
       STRIPE_PRICE_SCALE: stripePriceScale,
@@ -123,7 +201,10 @@ export class CallPilotStack extends cdk.Stack {
         requireDigits: true,
       },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
-      removalPolicy: cdk.RemovalPolicy.DESTROY, // dev/MVP
+      // Deleting the pool deletes every login — keep it on stack delete and
+      // block an accidental API/console delete too.
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      deletionProtection: true,
     });
 
     const userPoolClient = userPool.addClient("WebClient", {
@@ -195,18 +276,21 @@ export class CallPilotStack extends cdk.Stack {
     const planFn = makeFn("PlanTaskFn", "planTask.ts", {
       timeout: cdk.Duration.minutes(5),
       environment: {
-        ANTHROPIC_API_KEY: anthropicApiKey,
+        ANTHROPIC_API_KEY_PARAM: SECRET_PARAMS.anthropicApiKey,
         // planTask now auto-launches the calls after planning.
-        ELEVENLABS_API_KEY: elevenLabsApiKey,
+        ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.elevenLabsApiKey,
         ELEVENLABS_AGENT_ID: elevenLabsAgentId,
         ELEVENLABS_PHONE_NUMBER_ID: elevenLabsPhoneNumberId,
         ELEVENLABS_SIP_PHONE_NUMBER_ID: elevenLabsSipPhoneNumberId,
       },
     });
+    grantSecrets(planFn, SECRET_PARAMS.anthropicApiKey, SECRET_PARAMS.elevenLabsApiKey);
+
     const reportFn = makeFn("GenerateReportFn", "generateReport.ts", {
       timeout: cdk.Duration.minutes(10),
-      environment: { ANTHROPIC_API_KEY: anthropicApiKey },
+      environment: { ANTHROPIC_API_KEY_PARAM: SECRET_PARAMS.anthropicApiKey },
     });
+    grantSecrets(reportFn, SECRET_PARAMS.anthropicApiKey);
 
     const createTaskFn = makeFn("CreateTaskFn", "createTask.ts", {
       environment: { PLAN_FUNCTION_NAME: planFn.functionName },
@@ -216,47 +300,57 @@ export class CallPilotStack extends cdk.Stack {
     // report, so it needs the ElevenLabs key + report function.
     const getTaskFn = makeFn("GetTaskFn", "getTask.ts", {
       environment: {
-        ELEVENLABS_API_KEY: elevenLabsApiKey,
+        ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.elevenLabsApiKey,
         REPORT_FUNCTION_NAME: reportFn.functionName,
       },
     });
+    grantSecrets(getTaskFn, SECRET_PARAMS.elevenLabsApiKey);
+
     const webhookFn = makeFn("ElevenLabsWebhookFn", "elevenLabsWebhook.ts", {
       environment: {
-        ELEVENLABS_WEBHOOK_SECRET: elevenLabsWebhookSecret,
+        ELEVENLABS_WEBHOOK_SECRET_PARAM: SECRET_PARAMS.elevenLabsWebhookSecret,
         REPORT_FUNCTION_NAME: reportFn.functionName,
       },
     });
+    grantSecrets(webhookFn, SECRET_PARAMS.elevenLabsWebhookSecret);
 
     // Conversational intake (Claude) — short, synchronous turns.
     const intakeFn = makeFn("IntakeFn", "intake.ts", {
       timeout: cdk.Duration.seconds(29),
-      environment: { ANTHROPIC_API_KEY: anthropicApiKey },
+      environment: { ANTHROPIC_API_KEY_PARAM: SECRET_PARAMS.anthropicApiKey },
     });
+    grantSecrets(intakeFn, SECRET_PARAMS.anthropicApiKey);
 
     // Streams a call's recording from ElevenLabs to the owner.
     const getCallAudioFn = makeFn("GetCallAudioFn", "getCallAudio.ts", {
-      environment: { ELEVENLABS_API_KEY: elevenLabsApiKey },
+      environment: { ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.elevenLabsApiKey },
     });
+    grantSecrets(getCallAudioFn, SECRET_PARAMS.elevenLabsApiKey);
 
     // Cancel an in-progress call (manual hang up).
     const cancelCallFn = makeFn("CancelCallFn", "cancelCall.ts", {
       environment: {
         TWILIO_ACCOUNT_SID: twilioAccountSid,
-        TWILIO_AUTH_TOKEN: twilioAuthToken,
+        TWILIO_AUTH_TOKEN_PARAM: SECRET_PARAMS.twilioAuthToken,
         REPORT_FUNCTION_NAME: reportFn.functionName,
       },
     });
+    grantSecrets(cancelCallFn, SECRET_PARAMS.twilioAuthToken);
 
     // Budget monitor — ends calls that exceed their time budget (runs every minute).
+    // It Queries the sparse GSI4 index; set SWEEP_SCAN_FALLBACK=true for one
+    // deploy to fall back to the old full-table Scan if live calls need catching.
     const sweepCallsFn = makeFn("SweepCallsFn", "sweepCalls.ts", {
       timeout: cdk.Duration.minutes(2),
       environment: {
         TWILIO_ACCOUNT_SID: twilioAccountSid,
-        TWILIO_AUTH_TOKEN: twilioAuthToken,
-        ELEVENLABS_API_KEY: elevenLabsApiKey,
+        TWILIO_AUTH_TOKEN_PARAM: SECRET_PARAMS.twilioAuthToken,
+        ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.elevenLabsApiKey,
         REPORT_FUNCTION_NAME: reportFn.functionName,
+        SWEEP_SCAN_FALLBACK: process.env.SWEEP_SCAN_FALLBACK ?? "false",
       },
     });
+    grantSecrets(sweepCallsFn, SECRET_PARAMS.twilioAuthToken, SECRET_PARAMS.elevenLabsApiKey);
     const sweepDlq = new sqs.Queue(this, "SweepDlq", {
       retentionPeriod: cdk.Duration.days(14),
     });
@@ -273,12 +367,17 @@ export class CallPilotStack extends cdk.Stack {
     const checkoutFn = makeFn("CreateCheckoutFn", "createCheckout.ts", {
       environment: { ...stripeEnv, APP_URL: appUrl },
     });
+    grantSecrets(checkoutFn, SECRET_PARAMS.stripeSecretKey);
+
     const portalFn = makeFn("CreatePortalFn", "createPortal.ts", {
       environment: { ...stripeEnv, APP_URL: appUrl },
     });
+    grantSecrets(portalFn, SECRET_PARAMS.stripeSecretKey);
+
     const promoFn = makeFn("RedeemPromoFn", "redeemPromo.ts", {
-      environment: { ADMIN_PROMO_CODE: adminPromoCode },
+      environment: { ADMIN_PROMO_CODE_PARAM: SECRET_PARAMS.adminPromoCode },
     });
+    grantSecrets(promoFn, SECRET_PARAMS.adminPromoCode);
 
     // Scheduling (one-time + recurring cron).
     const createScheduleFn = makeFn("CreateScheduleFn", "createSchedule.ts");
@@ -301,8 +400,9 @@ export class CallPilotStack extends cdk.Stack {
       ],
     });
     const stripeWebhookFn = makeFn("StripeWebhookFn", "stripeWebhook.ts", {
-      environment: { ...stripeEnv, STRIPE_WEBHOOK_SECRET: stripeWebhookSecret },
+      environment: { ...stripeEnv, STRIPE_WEBHOOK_SECRET_PARAM: SECRET_PARAMS.stripeWebhookSecret },
     });
+    grantSecrets(stripeWebhookFn, SECRET_PARAMS.stripeSecretKey, SECRET_PARAMS.stripeWebhookSecret);
 
     // OAuth discovery + RFC 7591 dynamic client registration for MCP clients.
     // Mints real Cognito app clients, so it needs CreateUserPoolClient.
@@ -328,25 +428,22 @@ export class CallPilotStack extends cdk.Stack {
         USER_POOL_ID: userPool.userPoolId,
         COGNITO_DOMAIN_BASE: authDomain.baseUrl(),
         APP_URL: "https://callpilot.example.com",
-        ELEVENLABS_API_KEY: elevenLabsApiKey,
+        ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.elevenLabsApiKey,
         TWILIO_ACCOUNT_SID: twilioAccountSid,
-        TWILIO_AUTH_TOKEN: twilioAuthToken,
+        TWILIO_AUTH_TOKEN_PARAM: SECRET_PARAMS.twilioAuthToken,
         PLAN_FUNCTION_NAME: planFn.functionName,
         REPORT_FUNCTION_NAME: reportFn.functionName,
       },
     });
+    grantSecrets(mcpFn, SECRET_PARAMS.elevenLabsApiKey, SECRET_PARAMS.twilioAuthToken);
 
     // Cognito custom message trigger (Resend email delivery)
     const cognitoCustomMessageFn = makeFn("CognitoCustomMessageFn", "cognitoCustomMessage.ts", {
       timeout: cdk.Duration.seconds(10),
       memorySize: 256,
+      environment: { RESEND_API_KEY_PARAM: SECRET_PARAMS.resendApiKey },
     });
-    cognitoCustomMessageFn.addToRolePolicy(
-      new cdk.aws_iam.PolicyStatement({
-        actions: ["ssm:GetParameter"],
-        resources: [`arn:aws:ssm:us-east-1:123456789012:parameter/callpilot/resend-api-key`],
-      }),
-    );
+    grantSecrets(cognitoCustomMessageFn, SECRET_PARAMS.resendApiKey);
     // Wire the Lambda to Cognito
     const cfnUserPool = userPool.node.defaultChild as cdk.aws_cognito.CfnUserPool;
     cfnUserPool.lambdaConfig = {

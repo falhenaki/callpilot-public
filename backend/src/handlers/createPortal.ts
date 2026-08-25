@@ -19,7 +19,7 @@ export async function handler(
     }
 
     const appUrl = (process.env.APP_URL ?? "").replace(/\/$/, "");
-    const session = await stripe().billingPortal.sessions.create({
+    const session = await (await stripe()).billingPortal.sessions.create({
       customer: account.stripeCustomerId,
       return_url: `${appUrl}/billing`,
     });

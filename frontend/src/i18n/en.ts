@@ -442,6 +442,8 @@ export const en = {
   "taskDetail.onTheCall": "On the call — transcript appears moments after it ends.",
   "taskDetail.hangingUp": "Hanging up…",
   "taskDetail.cancelCall": "Cancel call",
+  "taskDetail.cancelUnsupported":
+    "This call is on the SIP trunk and can't be ended early — it will stop on its own at the 10-minute cap.",
   "taskDetail.seconds": "{{count}}s",
 
   // ── Schedules ───────────────────────────────────────────────────────────

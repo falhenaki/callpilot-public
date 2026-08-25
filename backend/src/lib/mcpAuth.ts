@@ -1,8 +1,9 @@
 import { CognitoJwtVerifier } from "aws-jwt-verify";
 import { getAccount } from "./accounts";
 import type { AuthIdentity } from "./auth";
+import { UserFacingError } from "./errors";
 
-export class McpAuthError extends Error {}
+export class McpAuthError extends UserFacingError {}
 
 // The MCP OAuth flow yields Cognito ACCESS tokens from DCR-minted app clients,
 // so two things differ from the web API's gateway authorizer: tokenUse is

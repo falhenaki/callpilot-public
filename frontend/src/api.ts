@@ -86,7 +86,12 @@ export const api = {
     }),
   getTask: (taskId: string) => request<TaskBundle>(`/tasks/${taskId}`),
   cancelCall: (taskId: string, callId: string) =>
-    request<{ ok: boolean }>(`/tasks/${taskId}/calls/${callId}/cancel`, { method: "POST" }),
+    // hangupUnsupported: the call's provider has no hangup API (SIP trunk), so
+    // nothing was cancelled and the call is still live — `message` says why.
+    request<{ ok: boolean; alreadyEnded?: boolean; hangupUnsupported?: boolean; message?: string }>(
+      `/tasks/${taskId}/calls/${callId}/cancel`,
+      { method: "POST" },
+    ),
 
   // Schedules
   listSchedules: () => request<Schedule[]>("/schedules"),

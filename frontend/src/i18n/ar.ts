@@ -477,6 +477,8 @@ export const ar: Messages = {
   "taskDetail.onTheCall": "المكالمة جارية — يظهر النص بعد انتهائها بلحظات.",
   "taskDetail.hangingUp": "جارٍ إنهاء المكالمة…",
   "taskDetail.cancelCall": "إلغاء المكالمة",
+  "taskDetail.cancelUnsupported":
+    "هذه المكالمة تمرّ عبر مسار SIP ولا يمكن إنهاؤها مبكرًا — ستتوقف تلقائيًا عند حدّ العشر دقائق.",
   "taskDetail.seconds": "{{count}} ث",
 
   // ── Schedules ───────────────────────────────────────────────────────────

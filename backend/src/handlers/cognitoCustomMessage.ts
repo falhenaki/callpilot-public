@@ -1,26 +1,9 @@
-import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 import type { CustomMessageTriggerEvent, CustomMessageTriggerHandler } from "aws-lambda";
-
-const ssm = new SSMClient({});
+import { getResendApiKey } from "../lib/secrets";
 
 // The signup email is bilingual: we do not know the visitor's UI language at
 // Cognito trigger time, so the message carries both readings side by side.
 const EMAIL_SUBJECT = "Confirm your email — CallPilot · تأكيد بريدك الإلكتروني";
-
-let resendApiKey: string | null = null;
-
-async function getResendApiKey(): Promise<string> {
-  if (resendApiKey) return resendApiKey;
-  const result = await ssm.send(
-    new GetParameterCommand({
-      Name: "/callpilot/resend-api-key",
-      WithDecryption: true,
-    }),
-  );
-  const value = result.Parameter?.Value ?? "";
-  resendApiKey = value;
-  return value;
-}
 
 async function sendViaResend(
   toEmail: string,

@@ -2,10 +2,14 @@ import type {
   APIGatewayProxyEventV2WithJWTAuthorizer,
   APIGatewayProxyResultV2,
 } from "aws-lambda";
+import { getAccount } from "../lib/accounts";
 import { getIdentity, UnauthorizedError } from "../lib/auth";
 import { badRequest, json, parseBody, paymentRequired, serverError, unauthorized } from "../lib/http";
+import { defaultCountries, isE164, normalizePhone, type PhoneContext } from "../lib/phone";
 import { createAndPlanTask, FeatureError, QuotaError } from "../lib/taskCreation";
 import type { Business, CallStyleToggle } from "../lib/types";
+
+export { defaultCountries, normalizePhone };
 
 interface CreateTaskRequest {
   description?: string;
@@ -16,8 +20,6 @@ interface CreateTaskRequest {
   budgetMinutes?: number;
   style?: CallStyleToggle[];
 }
-
-const PHONE_RE = /^\+[1-9]\d{6,14}$/; // E.164
 
 /** POST /tasks — create + plan + auto-launch an immediate task. */
 export async function handler(
@@ -39,7 +41,17 @@ export async function handler(
       return badRequest("Invalid JSON body");
     }
 
-    const error = validateTaskInput(body);
+    // A number written without a country code is placed against the call
+    // language (Arabic calls are Saudi) and the account's own callback number,
+    // so both have to reach the normalizer — and the same context has to be
+    // used for the stored copy. Read-only: createAndPlanTask creates the
+    // account if it doesn't exist yet.
+    const account = await getAccount(identity.userId);
+    const phoneCtx: PhoneContext = {
+      language: body.language,
+      callbackNumber: account?.callbackNumber,
+    };
+    const error = validateTaskInput(body, phoneCtx);
     if (error) return badRequest(error);
 
     try {
@@ -48,7 +60,7 @@ export async function handler(
         email: identity.email,
         name: identity.name,
         description: body.description!.trim(),
-        businesses: normalizeBusinesses(body.businesses!),
+        businesses: normalizeBusinesses(body.businesses!, phoneCtx),
         voiceId: body.voiceId,
         language: body.language,
         context: body.context?.trim() || undefined,
@@ -75,38 +87,33 @@ export async function handler(
   }
 }
 
-/**
- * Coerce a human-entered phone number into E.164. People (and the intake LLM)
- * write "+1-202-555-0117", "(202) 555-0117", "202.555.0117", etc. — strip the
- * formatting rather than reject it. Bare 10-digit numbers are assumed US/Canada.
- */
-export function normalizePhone(raw: string): string {
-  const trimmed = (raw ?? "").trim();
-  if (!trimmed) return "";
-  const digits = trimmed.replace(/\D/g, "");
-  if (!digits) return "";
-  if (trimmed.startsWith("+")) return `+${digits}`;
-  if (digits.length === 10) return `+1${digits}`; // bare NANP number
-  return `+${digits}`;
-}
-
-export function normalizeBusinesses(input: Business[]): Business[] {
+export function normalizeBusinesses(input: Business[], ctx?: PhoneContext): Business[] {
+  const countries = defaultCountries(ctx);
   return (input ?? [])
-    .map((b) => ({ name: b.name?.trim() ?? "", phoneNumber: normalizePhone(b.phoneNumber ?? "") }))
+    .map((b) => ({
+      name: b.name?.trim() ?? "",
+      phoneNumber: normalizePhone(b.phoneNumber ?? "", countries),
+    }))
     .filter((b) => b.name || b.phoneNumber);
 }
 
 /** Returns an error string if the task input is invalid, else null. */
-export function validateTaskInput(body: { description?: string; businesses?: Business[] }): string | null {
+export function validateTaskInput(
+  body: { description?: string; businesses?: Business[] },
+  ctx?: PhoneContext,
+): string | null {
   const description = body.description?.trim();
-  const businesses = normalizeBusinesses(body.businesses ?? []);
+  const businesses = normalizeBusinesses(body.businesses ?? [], ctx);
   if (!description) return "description is required";
   if (businesses.length === 0) return "At least one business is required";
   if (businesses.length > 10) return "At most 10 businesses per task";
   for (const b of businesses) {
     if (!b.name) return "Every business needs a name";
-    if (!PHONE_RE.test(b.phoneNumber)) {
-      return `Invalid phone number for "${b.name}" — use E.164 format, e.g. +14155551234`;
+    if (!isE164(b.phoneNumber)) {
+      return (
+        `Invalid phone number for "${b.name}" — include the country code, ` +
+        `e.g. +14155551234 (US) or +966551234567 (Saudi Arabia)`
+      );
     }
   }
   return null;

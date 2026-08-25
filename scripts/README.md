@@ -46,3 +46,4 @@ These do not phone anyone.
 | --- | --- |
 | `check-call.mjs` | Read-only: fetch a conversation's status + transcript. Takes a conversation id. |
 | `create-promo.mjs` | Mints a trial promo code in DynamoDB. Needs AWS creds. |
+| `put-secrets.mjs` | Pushes the secrets in `../.env` to SSM SecureStrings under `/callpilot/*`, where the Lambdas read them. Dry run unless `--yes`. Needs AWS creds. |

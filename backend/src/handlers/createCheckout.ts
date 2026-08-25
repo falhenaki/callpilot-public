@@ -32,7 +32,7 @@ export async function handler(
     const account = await getOrCreateAccount(userId, email);
     const appUrl = (process.env.APP_URL ?? "").replace(/\/$/, "");
 
-    const session = await stripe().checkout.sessions.create({
+    const session = await (await stripe()).checkout.sessions.create({
       mode: "subscription",
       line_items: [{ price: plan.priceId, quantity: 1 }],
       client_reference_id: userId,

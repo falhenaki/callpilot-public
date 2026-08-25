@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { getElevenLabsApiKey, getTwilioAuthToken } from "./secrets";
 import { hasSpeech, mapTranscript, type RawTranscriptTurn } from "./transcript";
 import type { TranscriptTurn } from "./types";
 
@@ -126,14 +127,14 @@ export interface OutboundCallResult {
  */
 export async function startOutboundCall(opts: OutboundCallOptions): Promise<OutboundCallResult> {
   const provider = opts.provider ?? "twilio";
-  const apiKey = process.env.ELEVENLABS_API_KEY;
   const agentId = process.env.ELEVENLABS_AGENT_ID;
   const phoneNumberId = phoneNumberIdFor(provider);
-  if (!apiKey || !agentId || !phoneNumberId) {
+  if (!agentId || !phoneNumberId) {
     const idVar =
       provider === "sip_trunk" ? "ELEVENLABS_SIP_PHONE_NUMBER_ID" : "ELEVENLABS_PHONE_NUMBER_ID";
-    throw new Error(`Missing ELEVENLABS_API_KEY / ELEVENLABS_AGENT_ID / ${idVar}`);
+    throw new Error(`Missing ELEVENLABS_AGENT_ID / ${idVar}`);
   }
+  const apiKey = await getElevenLabsApiKey();
 
   const path =
     provider === "sip_trunk" ? "/v1/convai/sip-trunk/outbound-call" : "/v1/convai/twilio/outbound-call";
@@ -215,8 +216,8 @@ export async function endLiveCall(
  */
 export async function hangupTwilioCall(callSid: string): Promise<void> {
   const sid = process.env.TWILIO_ACCOUNT_SID;
-  const token = process.env.TWILIO_AUTH_TOKEN;
-  if (!sid || !token) throw new Error("Missing TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN");
+  if (!sid) throw new Error("Missing TWILIO_ACCOUNT_SID");
+  const token = await getTwilioAuthToken();
 
   const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Calls/${callSid}.json`, {
     method: "POST",
@@ -251,8 +252,7 @@ export interface ConversationResult {
  * that are still marked "calling" (polling fallback for the post-call webhook).
  */
 export async function getConversation(conversationId: string): Promise<ConversationResult | null> {
-  const apiKey = process.env.ELEVENLABS_API_KEY;
-  if (!apiKey) throw new Error("Missing ELEVENLABS_API_KEY");
+  const apiKey = await getElevenLabsApiKey();
 
   const res = await fetch(`${BASE_URL}/v1/convai/conversations/${conversationId}`, {
     headers: { "xi-api-key": apiKey },
@@ -297,8 +297,7 @@ export async function getConversation(conversationId: string): Promise<Conversat
 
 /** Download the recorded audio (mp3) for a conversation, or null if absent. */
 export async function getConversationAudio(conversationId: string): Promise<Buffer | null> {
-  const apiKey = process.env.ELEVENLABS_API_KEY;
-  if (!apiKey) throw new Error("Missing ELEVENLABS_API_KEY");
+  const apiKey = await getElevenLabsApiKey();
 
   const res = await fetch(`${BASE_URL}/v1/convai/conversations/${conversationId}/audio`, {
     headers: { "xi-api-key": apiKey },
