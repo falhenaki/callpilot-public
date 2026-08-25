@@ -188,7 +188,30 @@ General guidance for both modes:
 
 const KICKOFF = "Start the intake. Greet me and ask your first question.";
 
-export async function runIntake(history: IntakeTurn[]): Promise<IntakeResponse> {
+/** UI languages the intake assistant can hold the conversation in. */
+export type IntakeLocale = "en" | "ar";
+
+export function isIntakeLocale(value: unknown): value is IntakeLocale {
+  return value === "en" || value === "ar";
+}
+
+/**
+ * Language instruction appended to the intake system prompt. The whole reply —
+ * the question, the option chips, and the synthesized task description — must
+ * come back in the language the user is reading the UI in. Names and phone
+ * numbers stay exactly as the user typed them so the dialler still works.
+ */
+const LANGUAGE_RULES: Record<IntakeLocale, string> = {
+  en: "",
+  ar: `
+
+LANGUAGE: The user is reading an Arabic interface. Write every user-facing string — \`reply\`, every entry in \`options\`, and \`task.description\` — in Modern Standard Arabic, in a natural Saudi register. Do not answer in English even if the user writes to you in English. Leave business and personal names and phone numbers exactly as the user gave them; never transliterate or reformat a phone number.`,
+};
+
+export async function runIntake(
+  history: IntakeTurn[],
+  locale: IntakeLocale = "en",
+): Promise<IntakeResponse> {
   // The client pre-populates the greeting, so history can start with an
   // assistant turn. The Messages API requires a leading user turn — prepend a
   // synthetic kickoff so the conversation is valid and coherent.
@@ -202,7 +225,7 @@ export async function runIntake(history: IntakeTurn[]): Promise<IntakeResponse> 
   const response = await (await client()).messages.create({
     model: INTAKE_MODEL,
     max_tokens: 2000,
-    system: INTAKE_SYSTEM,
+    system: INTAKE_SYSTEM + LANGUAGE_RULES[locale],
     messages: turns.map((t) => ({ role: t.role, content: t.content })),
     output_config: { format: { type: "json_schema", schema: INTAKE_SCHEMA } },
   });

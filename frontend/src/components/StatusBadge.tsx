@@ -1,17 +1,19 @@
 import { Check, X } from "lucide-react";
 import type { CallStatus, TaskStatus } from "../types";
+import { useI18n } from "@/i18n";
+import type { StringKey } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 type Kind = "active" | "done" | "fail" | "idle";
 
-const STYLES: Record<TaskStatus | CallStatus, { label: string; kind: Kind }> = {
-  planning: { label: "Planning", kind: "active" },
-  ready: { label: "Ready to call", kind: "idle" },
-  pending: { label: "Pending", kind: "idle" },
-  calling: { label: "On the phone", kind: "active" },
-  generating_report: { label: "Writing report", kind: "active" },
-  completed: { label: "Completed", kind: "done" },
-  failed: { label: "Failed", kind: "fail" },
+const STYLES: Record<TaskStatus | CallStatus, { label: StringKey; kind: Kind }> = {
+  planning: { label: "status.planning", kind: "active" },
+  ready: { label: "status.ready", kind: "idle" },
+  pending: { label: "status.pending", kind: "idle" },
+  calling: { label: "status.calling", kind: "active" },
+  generating_report: { label: "status.generating_report", kind: "active" },
+  completed: { label: "status.completed", kind: "done" },
+  failed: { label: "status.failed", kind: "fail" },
 };
 
 const KIND_CLS: Record<Kind, string> = {
@@ -28,6 +30,7 @@ export default function StatusBadge({
   status: TaskStatus | CallStatus;
   label?: string;
 }) {
+  const { t } = useI18n();
   const style = STYLES[status];
   return (
     <span
@@ -41,7 +44,7 @@ export default function StatusBadge({
       )}
       {style.kind === "done" && <Check className="size-3" aria-hidden="true" />}
       {style.kind === "fail" && <X className="size-3" aria-hidden="true" />}
-      {label ?? style.label}
+      {label ?? t(style.label)}
     </span>
   );
 }

@@ -583,9 +583,10 @@ A good report respects two things at once: your time, and your right to know why
 
 export const getPost = (slug: string) => POSTS.find((p) => p.slug === slug);
 
-export const fmtDate = (iso: string) =>
-  new Date(iso + "T00:00:00").toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
+/**
+ * A post's date as a local-midnight Date. The bare `YYYY-MM-DD` string parses as
+ * UTC midnight, which renders as the previous day west of Greenwich — pinning
+ * the time keeps the published date the one we wrote. Formatting is the
+ * caller's job (`fmt.date`), so the month name follows the UI locale.
+ */
+export const postDate = (iso: string) => new Date(iso + "T00:00:00");

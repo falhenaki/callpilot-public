@@ -1,4 +1,15 @@
 import React from "react";
+import { useI18n } from "./i18n";
+
+/** Rendered inside <I18nProvider>, so it can translate; the boundary can't (class). */
+function Fallback() {
+  const { t } = useI18n();
+  return (
+    <div style={{ padding: 24, fontFamily: "system-ui, sans-serif" }}>
+      {t("app.error")} <button onClick={() => location.reload()}>{t("app.reload")}</button>
+    </div>
+  );
+}
 
 // Reports React render errors (which window.onerror never sees — React swallows
 // them at the boundary) to the ops beacon via the global installed by /beacon.js.
@@ -17,12 +28,7 @@ export class OpsErrorBoundary extends React.Component<
   }
   override render() {
     if (this.state.hasError) {
-      return (
-        <div style={{ padding: 24, fontFamily: "system-ui, sans-serif" }}>
-          Something went wrong.{" "}
-          <button onClick={() => location.reload()}>Reload</button>
-        </div>
-      );
+      return <Fallback />;
     }
     return this.props.children;
   }

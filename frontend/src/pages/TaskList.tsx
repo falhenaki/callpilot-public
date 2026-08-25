@@ -6,13 +6,21 @@ import StatusBadge from "../components/StatusBadge";
 import type { Task, TaskStatus } from "../types";
 import { Aurora, SignalBars } from "@/components/Aurora";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/i18n";
+import type { StringKey } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 const ACTIVE: TaskStatus[] = ["planning", "ready", "calling", "generating_report"];
 const LIVE: TaskStatus[] = ["planning", "calling", "generating_report"];
 type Filter = "all" | "active" | "done";
+const FILTERS: { key: Filter; label: StringKey }[] = [
+  { key: "all", label: "taskList.filter.all" },
+  { key: "active", label: "taskList.filter.active" },
+  { key: "done", label: "taskList.filter.done" },
+];
 
 export default function TaskList() {
+  const { t, fmt } = useI18n();
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
@@ -22,7 +30,7 @@ export default function TaskList() {
   }, []);
 
   if (error) return <p className="text-destructive">{error}</p>;
-  if (!tasks) return <p className="text-muted-foreground">Loading…</p>;
+  if (!tasks) return <p className="text-muted-foreground">{t("app.loading")}</p>;
 
   if (tasks.length === 0) {
     return (
@@ -31,15 +39,12 @@ export default function TaskList() {
         <span className="mx-auto flex size-12 items-center justify-center rounded-xl border border-primary/25 bg-primary/10 text-primary shadow-[var(--glow-soft)]">
           <PhoneCall className="size-5" aria-hidden="true" />
         </span>
-        <h2 className="mt-4 text-lg font-semibold tracking-tight">Hand off your first call</h2>
-        <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
-          Describe what you need — quotes, a booking, a price you want talked down — and the agent makes
-          the calls for you.
-        </p>
+        <h2 className="mt-4 text-lg font-semibold tracking-tight">{t("taskList.emptyTitle")}</h2>
+        <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">{t("taskList.emptyBody")}</p>
         <Button asChild className="mt-6">
           <Link to="/new">
-            Create a task
-            <ArrowRight className="size-4" aria-hidden="true" />
+            {t("taskList.emptyCta")}
+            <ArrowRight className="size-4 flip-rtl" aria-hidden="true" />
           </Link>
         </Button>
       </div>
@@ -57,22 +62,23 @@ export default function TaskList() {
     <div>
       <div className="flex items-center justify-between gap-3">
         <div>
-          <p className="telemetry text-primary">Mission deck</p>
-          <h1 className="mt-1.5 text-2xl font-semibold tracking-tight">Tasks</h1>
+          <p className="telemetry text-primary">{t("taskList.kicker")}</p>
+          <h1 className="mt-1.5 text-2xl font-semibold tracking-tight">{t("taskList.title")}</h1>
         </div>
         <div className="flex gap-1.5">
-          {(["all", "active", "done"] as const).map((f) => (
+          {FILTERS.map(({ key, label }) => (
             <button
-              key={f}
-              onClick={() => setFilter(f)}
+              key={key}
+              onClick={() => setFilter(key)}
+              aria-pressed={filter === key}
               className={cn(
                 "telemetry rounded-full border px-3 py-1.5 capitalize backdrop-blur-sm transition-colors",
-                filter === f
+                filter === key
                   ? "border-primary/40 bg-primary/15 text-primary shadow-[var(--glow-soft)]"
                   : "border-border/70 bg-card/50 text-muted-foreground hover:border-primary/30 hover:text-foreground",
               )}
             >
-              {f}
+              {t(label)}
             </button>
           ))}
         </div>
@@ -93,8 +99,8 @@ export default function TaskList() {
               </div>
               <span className="flex shrink-0 items-center gap-1.5 text-sm font-medium text-primary">
                 <SignalBars className="text-primary [height:0.7rem]" />
-                Watch
-                <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                {t("taskList.watch")}
+                <ArrowRight className="size-4 flip-rtl nudge-fwd" aria-hidden="true" />
               </span>
             </div>
           </Link>
@@ -110,7 +116,7 @@ export default function TaskList() {
               <div className="min-w-0">
                 <p className="truncate font-medium tracking-tight">{task.title}</p>
                 <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-                  {new Date(task.createdAt).toLocaleString()}
+                  {fmt.dateTime(task.createdAt)}
                 </p>
               </div>
               <StatusBadge status={task.status} />
@@ -120,7 +126,7 @@ export default function TaskList() {
 
         {rows.length === 0 && pinned.length === 0 && (
           <p className="rounded-2xl border border-dashed border-border/70 bg-card/40 p-6 text-center text-sm text-muted-foreground backdrop-blur-sm">
-            Nothing {filter === "done" ? "completed" : "active"} yet.
+            {filter === "done" ? t("taskList.nothingDone") : t("taskList.nothingActive")}
           </p>
         )}
       </div>

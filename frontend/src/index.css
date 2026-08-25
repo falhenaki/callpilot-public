@@ -61,9 +61,10 @@
   --sidebar-border: oklch(0.2900 0.0180 256);
   --sidebar-ring: oklch(0.8200 0.1620 168);
 
-  --font-sans: Inter, system-ui, sans-serif;
-  --font-display: "Space Grotesk", Inter, system-ui, sans-serif;
-  --font-serif: "Space Grotesk", Inter, sans-serif;
+  /* Latin faces first, then the Arabic face — browsers fall back per glyph. */
+  --font-sans: Inter, "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --font-display: "Space Grotesk", Inter, "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --font-serif: "Space Grotesk", Inter, "IBM Plex Sans Arabic", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
   --radius: 0.9rem;
@@ -299,4 +300,43 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * Right-to-left support.
+ * Layout mirroring is handled by logical Tailwind utilities (ms-/me-/ps-/pe-/
+ * start-/end-/text-start); what's left are the cases a utility can't express.
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/* The telemetry kicker is uppercase, letter-spaced mono — all three are wrong
+ * for Arabic, where letters join and there is no letter case. */
+[dir="rtl"] .telemetry {
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  /* !important beats the per-use `!tracking-[…]` overrides (e.g. StatusBadge). */
+  letter-spacing: 0 !important;
+  text-transform: none;
+}
+
+/* Mirror a directional glyph (arrows, chevrons) when the page flips. `scale` is
+ * an independent property, so it composes with Tailwind's `translate-*` and
+ * `rotate-*` utilities instead of being clobbered by their `transform`. */
+[dir="rtl"] .flip-rtl { scale: -1 1; }
+
+/* "Arrow nudges forward on hover" — forward is leftwards in RTL. Replaces
+ * `transition-transform group-hover:translate-x-0.5`, which always goes right. */
+.nudge-fwd { transition: translate 150ms ease; }
+.group:hover .nudge-fwd { translate: 0.125rem 0; }
+[dir="rtl"] .group:hover .nudge-fwd { translate: -0.125rem 0; }
+
+/* Latin-only content — URLs, cron expressions, phone numbers, shell commands.
+ * Forcing LTR keeps leading/trailing punctuation from jumping to the far end. */
+.ltr-content {
+  direction: ltr;
+  text-align: start;
+  unicode-bidi: isolate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nudge-fwd { transition: none; }
 }

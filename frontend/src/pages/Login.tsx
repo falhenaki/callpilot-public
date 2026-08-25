@@ -3,10 +3,12 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { Aurora } from "@/components/Aurora";
 import { Button } from "@/components/ui/button";
+import { isolate, useI18n } from "@/i18n";
 
 export default function Login() {
   const { signIn } = useAuth();
   const navigate = useNavigate();
+  const { t } = useI18n();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -22,7 +24,7 @@ export default function Login() {
       await signIn(email.trim(), password);
       navigate("/");
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : "Could not sign in";
+      const errMsg = err instanceof Error ? err.message : t("login.error");
       if (errMsg.includes("not confirmed") || errMsg.includes("UserNotConfirmed")) {
         setUnconfirmed(true);
         setError(null);
@@ -37,36 +39,34 @@ export default function Login() {
     <div className="mx-auto max-w-sm py-8">
       <div className="relative isolate overflow-hidden rounded-2xl border border-border/70 bg-card/50 p-7 shadow-xl backdrop-blur-sm">
         <Aurora className="-z-10" intensity="subtle" />
-        <p className="telemetry text-primary">Mission control</p>
-        <h1 className="mt-2 text-3xl font-bold tracking-tight">Welcome back</h1>
-        <p className="mt-1.5 text-sm text-muted-foreground">Pick up right where you left off.</p>
+        <p className="telemetry text-primary">{t("login.kicker")}</p>
+        <h1 className="mt-2 text-3xl font-bold tracking-tight">{t("login.title")}</h1>
+        <p className="mt-1.5 text-sm text-muted-foreground">{t("login.body")}</p>
 
         {unconfirmed ? (
           <div className="mt-7 space-y-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4">
-            <p className="text-sm font-medium text-foreground">Confirm your email first</p>
-            <p className="text-sm text-muted-foreground">
-              We sent a confirmation code to <span className="font-medium text-foreground">{email}</span>. Check your email and confirm your account to sign in.
-            </p>
+            <p className="text-sm font-medium text-foreground">{t("login.confirmTitle")}</p>
+            <p className="text-sm text-muted-foreground">{t("login.confirmBody", { email: isolate(email) })}</p>
             <div className="space-y-2">
               <Link
                 to="/signup"
                 className="block rounded-lg border border-border/70 bg-card/50 px-4 py-2 text-center text-sm font-medium transition-colors hover:bg-card"
               >
-                Enter confirmation code
+                {t("login.enterCode")}
               </Link>
               <button
                 onClick={() => setUnconfirmed(false)}
                 className="w-full text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
               >
-                Back to sign in
+                {t("login.backToSignIn")}
               </button>
             </div>
           </div>
         ) : (
           <form onSubmit={submit} className="mt-7 space-y-4">
-            <Field label="Email" type="email" value={email} onChange={setEmail} autoComplete="email" />
+            <Field label={t("login.email")} type="email" value={email} onChange={setEmail} autoComplete="email" />
             <Field
-              label="Password"
+              label={t("login.password")}
               type="password"
               value={password}
               onChange={setPassword}
@@ -78,16 +78,16 @@ export default function Login() {
               </p>
             )}
             <Button type="submit" disabled={busy} className="w-full">
-              {busy ? "Signing in…" : "Sign in"}
+              {busy ? t("login.signingIn") : t("login.signIn")}
             </Button>
           </form>
         )}
       </div>
 
       <p className="mt-5 text-center text-sm text-muted-foreground">
-        New here?{" "}
+        {t("login.newHere")}{" "}
         <Link to="/signup" className="font-medium text-primary underline-offset-4 hover:underline">
-          Create an account — 2 calls free
+          {t("login.createAccount")}
         </Link>
       </p>
     </div>
@@ -122,6 +122,7 @@ export function Field({
         onChange={(e) => onChange(e.target.value)}
         required
         spellCheck={type === "email" || type === "password" ? false : undefined}
+        {...(type === "email" || type === "password" || type === "tel" ? { dir: "ltr" as const } : {})}
         className="mt-1.5 w-full rounded-xl border border-border/80 bg-card/60 px-4 py-2.5 text-sm text-foreground outline-none backdrop-blur-sm transition-colors placeholder:text-muted-foreground focus-visible:border-primary/60 focus-visible:ring-[3px] focus-visible:ring-primary/25"
       />
       {hint && <span className="mt-1.5 block text-xs text-muted-foreground">{hint}</span>}

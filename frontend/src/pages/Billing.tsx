@@ -7,12 +7,14 @@ import { takePendingTask } from "../draft";
 import PricingGrid from "../components/PricingGrid";
 import { TIER_LABELS } from "../plans";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 export default function Billing() {
   const { account, reload } = useAccount();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const { t, fmt } = useI18n();
   const [busyTier, setBusyTier] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [promo, setPromo] = useState("");
@@ -73,7 +75,7 @@ export default function Billing() {
       const { url } = await api.checkout(tier);
       window.location.href = url;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not start checkout");
+      setError(err instanceof Error ? err.message : t("billing.checkoutError"));
       setBusyTier(null);
     }
   };
@@ -84,7 +86,7 @@ export default function Billing() {
       const { url } = await api.portal();
       window.location.href = url;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not open billing portal");
+      setError(err instanceof Error ? err.message : t("billing.portalError"));
     }
   };
 
@@ -96,12 +98,12 @@ export default function Billing() {
       setPromo("");
       setPromoMsg(
         res.tier === "comped"
-          ? "Code applied — your account is comped. 🎉"
-          : `Code applied — ${res.grantedMinutes ?? 60} trial minutes added. 🎉`,
+          ? t("billing.promoComped")
+          : t("billing.promoMinutes", { count: res.grantedMinutes ?? 60 }),
       );
       await reload();
     } catch (err) {
-      setPromoMsg(err instanceof Error ? err.message : "Could not redeem code");
+      setPromoMsg(err instanceof Error ? err.message : t("billing.promoError"));
     }
   };
 
@@ -116,22 +118,20 @@ export default function Billing() {
   return (
     <div className="mx-auto max-w-5xl space-y-10 py-2">
       <div>
-        <p className="telemetry text-primary">Account</p>
-        <h1 className="mt-2 text-2xl font-semibold tracking-tight">Plan & billing</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Pick a plan to keep CallPilot handling your calls.
-        </p>
+        <p className="telemetry text-primary">{t("billing.kicker")}</p>
+        <h1 className="mt-2 text-2xl font-semibold tracking-tight">{t("billing.title")}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">{t("billing.body")}</p>
       </div>
 
       {resuming && (
         <div className="rounded-xl border border-primary/30 bg-primary/10 p-3 text-sm font-medium text-foreground backdrop-blur-sm">
-          Payment confirmed — placing your call…
+          {t("billing.resuming")}
         </div>
       )}
 
       {params.get("status") === "cancelled" && (
         <div className="rounded-xl border border-border/70 bg-card/50 p-3 text-sm text-muted-foreground backdrop-blur-sm">
-          Checkout cancelled — no changes were made.
+          {t("billing.cancelled")}
         </div>
       )}
 
@@ -141,22 +141,22 @@ export default function Billing() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <p className="telemetry text-muted-foreground">
-                {onTrial ? "Free trial" : "Current plan"}
+                {onTrial ? t("billing.freeTrial") : t("billing.currentPlan")}
               </p>
               <p className="mt-1 text-lg font-semibold tracking-tight">
-                {onTrial ? "2 free calls" : TIER_LABELS[account.tier]}
+                {onTrial ? t("billing.twoFreeCalls") : t(TIER_LABELS[account.tier])}
               </p>
             </div>
             {subscribed && (
               <Button variant="outline" size="sm" onClick={openPortal}>
-                Manage subscription
+                {t("billing.manage")}
               </Button>
             )}
           </div>
 
           {account.comped ? (
             <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
-              <Sparkles className="size-4 text-primary" aria-hidden="true" /> Unlimited minutes.
+              <Sparkles className="size-4 text-primary" aria-hidden="true" /> {t("billing.unlimited")}
             </p>
           ) : (
             <div className="mt-4">
@@ -172,24 +172,27 @@ export default function Billing() {
               <div className="mt-2 flex items-center justify-between text-sm">
                 <span className="flex items-center gap-1.5 tabular-nums text-muted-foreground">
                   <Clock className="size-3.5" aria-hidden="true" />
-                  {usedMin} of {quotaMin} min used{onTrial ? " (free)" : " this period"}
+                  {t(onTrial ? "billing.usedFree" : "billing.usedPeriod", {
+                    used: usedMin,
+                    total: quotaMin,
+                  })}
                 </span>
                 <span className={cn("font-mono font-medium tabular-nums", low ? "text-destructive" : "text-primary")}>
-                  {remainingMin} min left
+                  {t("billing.remaining", { count: remainingMin })}
                 </span>
               </div>
               {account.currentPeriodEnd && !onTrial && (
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Renews {new Date(account.currentPeriodEnd).toLocaleDateString()}.
+                  {t("billing.renews", { date: fmt.date(account.currentPeriodEnd) })}
                 </p>
               )}
               {(onTrial || low) && (
                 <p className="mt-3 text-sm font-medium">
                   {remainingMin === 0
-                    ? "You’re out of minutes — pick a plan below to keep your calls going."
+                    ? t("billing.outOfMinutes")
                     : onTrial
-                      ? "Enjoying it? Pick a plan below before your free minutes run out."
-                      : "Running low — upgrade below to avoid pausing your calls."}
+                      ? t("billing.enjoying")
+                      : t("billing.low")}
                 </p>
               )}
             </div>
@@ -205,20 +208,20 @@ export default function Billing() {
 
       <section>
         <div className="mb-5 flex flex-col gap-1">
-          <p className="telemetry text-primary">Plans</p>
+          <p className="telemetry text-primary">{t("billing.plans")}</p>
           <h2 className="text-lg font-semibold tracking-tight">
-            {subscribed ? "Change your plan" : "Choose your plan"}
+            {subscribed ? t("billing.changePlan") : t("billing.choosePlan")}
           </h2>
           {/* Risk reversal — lowers friction at the moment of commitment */}
           <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
             <span className="flex items-center gap-1.5">
-              <ShieldCheck className="size-3.5 text-primary" aria-hidden="true" /> Cancel anytime — no contract
+              <ShieldCheck className="size-3.5 text-primary" aria-hidden="true" /> {t("billing.reassure1")}
             </span>
             <span className="flex items-center gap-1.5">
-              <Check className="size-3.5 text-primary" aria-hidden="true" /> Switch or downgrade whenever
+              <Check className="size-3.5 text-primary" aria-hidden="true" /> {t("billing.reassure2")}
             </span>
             <span className="flex items-center gap-1.5">
-              <Check className="size-3.5 text-primary" aria-hidden="true" /> Negotiation included on every plan
+              <Check className="size-3.5 text-primary" aria-hidden="true" /> {t("billing.reassure3")}
             </span>
           </p>
         </div>
@@ -232,13 +235,13 @@ export default function Billing() {
             <input
               value={promo}
               onChange={(e) => setPromo(e.target.value)}
-              aria-label="Promo or access code"
-              placeholder="Promo / access code"
+              aria-label={t("billing.promoLabel")}
+              placeholder={t("billing.promoPlaceholder")}
               autoComplete="off"
               className="flex-1 rounded-lg border border-border/80 bg-card/60 px-3 py-2 text-sm outline-none backdrop-blur-sm transition-colors placeholder:text-muted-foreground focus-visible:border-primary/60 focus-visible:ring-[3px] focus-visible:ring-primary/25"
             />
             <Button type="submit" variant="secondary">
-              Apply
+              {t("billing.apply")}
             </Button>
           </form>
         ) : (
@@ -246,7 +249,7 @@ export default function Billing() {
             onClick={() => setShowPromo(true)}
             className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
           >
-            Have a promo or access code?
+            {t("billing.havePromo")}
           </button>
         )}
         {promoMsg && <p className="mt-2 text-sm text-muted-foreground">{promoMsg}</p>}
