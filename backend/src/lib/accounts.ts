@@ -32,6 +32,11 @@ export interface Account {
   stripeCustomerId?: string;
   stripeSubscriptionId?: string;
   currentPeriodEnd?: string;
+  /**
+   * Id of the billing event whose grant last zeroed `secondsUsed`. Guards the
+   * reset against a Stripe redelivery replaying it — see `resetUsageKey`.
+   */
+  lastUsageResetEvent?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -165,7 +170,13 @@ export async function findAccountByStripeCustomer(customerId: string): Promise<A
   return item ? clean(item) : null;
 }
 
-/** Apply a subscription change (from Stripe) or a promo comp. */
+/**
+ * Apply a subscription change (from Stripe) or a promo comp.
+ *
+ * Returns false when `resetUsageKey` shows this exact grant was already
+ * applied, in which case nothing is written — the whole update is skipped,
+ * which is safe because a replay carries identical tier/quota/period values.
+ */
 export async function setSubscription(
   userId: string,
   attrs: {
@@ -173,11 +184,18 @@ export async function setSubscription(
     secondsQuota: number;
     comped?: boolean;
     resetUsage?: boolean;
+    /**
+     * Identifies the grant doing the reset (the Stripe event id). Makes
+     * zeroing `secondsUsed` idempotent: applying the same key twice is a
+     * no-op, so a redelivery can't hand out a second bundle of call minutes
+     * even if it lands after the first attempt already reset usage.
+     */
+    resetUsageKey?: string;
     stripeCustomerId?: string;
     stripeSubscriptionId?: string | null;
     currentPeriodEnd?: string | null;
   },
-): Promise<void> {
+): Promise<boolean> {
   const names: Record<string, string> = { "#tier": "tier", "#type": "type" };
   const values: Record<string, unknown> = {
     ":tier": attrs.tier,
@@ -190,6 +208,10 @@ export async function setSubscription(
   if (attrs.resetUsage) {
     values[":zero"] = 0;
     sets.push("secondsUsed = :zero");
+    if (attrs.resetUsageKey) {
+      values[":resetKey"] = attrs.resetUsageKey;
+      sets.push("lastUsageResetEvent = :resetKey");
+    }
   }
   if (attrs.comped !== undefined) {
     values[":comped"] = attrs.comped;
@@ -209,15 +231,31 @@ export async function setSubscription(
     sets.push("currentPeriodEnd = :cpe");
   }
 
-  await doc.send(
-    new UpdateCommand({
-      TableName: TABLE_NAME,
-      Key: accountKey(userId),
-      UpdateExpression: `SET ${sets.join(", ")}`,
-      ExpressionAttributeNames: names,
-      ExpressionAttributeValues: values,
-    }),
-  );
+  // Only apply the grant if this key hasn't already been applied.
+  const guard =
+    attrs.resetUsage && attrs.resetUsageKey
+      ? "attribute_not_exists(lastUsageResetEvent) OR lastUsageResetEvent <> :resetKey"
+      : undefined;
+
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: accountKey(userId),
+        UpdateExpression: `SET ${sets.join(", ")}`,
+        ExpressionAttributeNames: names,
+        ExpressionAttributeValues: values,
+        ...(guard ? { ConditionExpression: guard } : {}),
+      }),
+    );
+    return true;
+  } catch (err) {
+    if (err instanceof Error && err.name === "ConditionalCheckFailedException") {
+      console.info(`Grant ${attrs.resetUsageKey} already applied to ${userId} — skipping`);
+      return false;
+    }
+    throw err;
+  }
 }
 
 /** Update the customer profile (name / callback number / knowledge) used on calls. */

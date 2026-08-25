@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
   DeleteCommand,
@@ -294,30 +295,91 @@ export async function getReport(taskId: string): Promise<Report | null> {
 
 // ── Webhook idempotency ──────────────────────────────────────────────────
 
-/** How long processed-event markers stick around before TTL reaps them. */
+/**
+ * How long a delivery may hold an event before another one may steal it. A
+ * delivery that dies mid-flight (timeout, OOM, kill) can't clean up after
+ * itself, so this is how long Stripe's retries wait before re-running it —
+ * short enough that the event isn't stranded, comfortably above the webhook
+ * Lambda's 29s timeout so a live delivery is never re-run underneath itself.
+ */
+const EVENT_LEASE_SECONDS = 2 * 60;
+
+/** How long a *completed* marker sticks around before TTL reaps it. */
 const EVENT_MARKER_TTL_DAYS = 30;
 
+function eventKey(eventId: string) {
+  return { PK: `STRIPE_EVENT#${eventId}`, SK: "META" };
+}
+
+export type StripeEventClaim =
+  /** This delivery owns the event; pass `token` back to complete or release it. */
+  | { outcome: "claimed"; token: string }
+  /** A previous delivery already finished this event — ack and do nothing. */
+  | { outcome: "completed" }
+  /** Another delivery holds a live lease — ask Stripe to retry later. */
+  | { outcome: "in_flight" };
+
 /**
- * Claim a Stripe event id exactly once. Returns true if this caller won the
- * claim (so it should process the event); false if a previous delivery already
- * claimed it. Stripe delivers at least once and retries on 5xx, so without this
- * a redelivery would re-run the handler and re-grant call minutes.
+ * Take a lease on a Stripe event id. Stripe delivers at least once and retries
+ * whenever we answer 5xx, so the same event can arrive more than once and the
+ * handlers below it re-grant call minutes.
  *
- * Markers carry a TTL so the table doesn't grow unbounded.
+ * The marker is written *before* processing (so concurrent deliveries don't
+ * both run) but only becomes durable in `completeStripeEvent` once handling
+ * succeeded. Until then it is a lease that expires, so a delivery killed
+ * mid-flight can't wedge the event as a permanent "duplicate" and lose it.
  */
-export async function claimStripeEvent(eventId: string): Promise<boolean> {
+export async function claimStripeEvent(eventId: string): Promise<StripeEventClaim> {
+  const token = randomUUID();
+  const nowSecs = Math.floor(Date.now() / 1000);
   try {
     await doc.send(
       new PutCommand({
         TableName: TABLE_NAME,
         Item: {
-          PK: `STRIPE_EVENT#${eventId}`,
-          SK: "META",
+          ...eventKey(eventId),
           type: "stripeEvent",
+          token,
           claimedAt: new Date().toISOString(),
-          ttl: Math.floor(Date.now() / 1000) + EVENT_MARKER_TTL_DAYS * 24 * 60 * 60,
+          leaseExpiresAt: nowSecs + EVENT_LEASE_SECONDS,
+          ttl: nowSecs + EVENT_MARKER_TTL_DAYS * 24 * 60 * 60,
         },
-        ConditionExpression: "attribute_not_exists(PK)",
+        // Free if nobody holds it, or if an unfinished lease has expired.
+        ConditionExpression:
+          "attribute_not_exists(PK) OR (attribute_not_exists(completedAt) AND leaseExpiresAt < :now)",
+        ExpressionAttributeValues: { ":now": nowSecs },
+      }),
+    );
+    return { outcome: "claimed", token };
+  } catch (err) {
+    if (!(err instanceof Error) || err.name !== "ConditionalCheckFailedException") throw err;
+  }
+  // Someone else holds the marker — read it to see whether they finished.
+  const res = await doc.send(new GetCommand({ TableName: TABLE_NAME, Key: eventKey(eventId) }));
+  return res.Item?.completedAt ? { outcome: "completed" } : { outcome: "in_flight" };
+}
+
+/**
+ * Turn our lease into the durable record that this event was handled. Returns
+ * false if the lease was stolen meanwhile (we ran past it), in which case the
+ * work still landed — the handlers are idempotent — but another delivery may
+ * redo it.
+ */
+export async function completeStripeEvent(eventId: string, token: string): Promise<boolean> {
+  const nowSecs = Math.floor(Date.now() / 1000);
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: eventKey(eventId),
+        UpdateExpression: "SET completedAt = :at, #ttl = :ttl REMOVE leaseExpiresAt",
+        ConditionExpression: "#token = :token",
+        ExpressionAttributeNames: { "#token": "token", "#ttl": "ttl" },
+        ExpressionAttributeValues: {
+          ":at": new Date().toISOString(),
+          ":ttl": nowSecs + EVENT_MARKER_TTL_DAYS * 24 * 60 * 60,
+          ":token": token,
+        },
       }),
     );
     return true;
@@ -328,15 +390,25 @@ export async function claimStripeEvent(eventId: string): Promise<boolean> {
 }
 
 /**
- * Drop a claim so Stripe's retry of the same event can be processed again.
- * Called when handling failed — the marker should only outlive a delivery that
- * actually succeeded.
+ * Drop our lease after a failed attempt so Stripe's retry runs immediately
+ * instead of waiting it out. Conditioned on our own token so we never delete a
+ * lease that a concurrent delivery has since taken, and on the event not being
+ * completed so we never erase a durable marker.
  */
-export async function releaseStripeEvent(eventId: string): Promise<void> {
-  await doc.send(
-    new DeleteCommand({
-      TableName: TABLE_NAME,
-      Key: { PK: `STRIPE_EVENT#${eventId}`, SK: "META" },
-    }),
-  );
+export async function releaseStripeEvent(eventId: string, token: string): Promise<void> {
+  try {
+    await doc.send(
+      new DeleteCommand({
+        TableName: TABLE_NAME,
+        Key: eventKey(eventId),
+        ConditionExpression: "#token = :token AND attribute_not_exists(completedAt)",
+        ExpressionAttributeNames: { "#token": "token" },
+        ExpressionAttributeValues: { ":token": token },
+      }),
+    );
+  } catch (err) {
+    // Not ours any more (stolen or completed) — leave it alone.
+    if (err instanceof Error && err.name === "ConditionalCheckFailedException") return;
+    throw err;
+  }
 }

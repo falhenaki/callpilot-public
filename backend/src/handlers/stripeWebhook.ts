@@ -7,7 +7,12 @@ import {
   TIER_SECONDS,
   type Tier,
 } from "../lib/accounts";
-import { claimStripeEvent, releaseStripeEvent } from "../lib/ddb";
+import {
+  claimStripeEvent,
+  completeStripeEvent,
+  releaseStripeEvent,
+  type StripeEventClaim,
+} from "../lib/ddb";
 import { json } from "../lib/http";
 import { planForPriceId, stripe } from "../lib/stripe";
 
@@ -46,9 +51,24 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
   // Stripe delivers at least once and retries whenever we answer 5xx, so the
   // same event can arrive more than once. Several handlers below reset usage —
   // replaying one would hand the account another free bundle of call minutes.
-  if (!(await claimStripeEvent(stripeEvent.id))) {
+  let claim: StripeEventClaim;
+  try {
+    claim = await claimStripeEvent(stripeEvent.id);
+  } catch (err) {
+    // Couldn't even reach the marker (throttle, transient DDB failure). Don't
+    // process blind — let Stripe retry.
+    console.error(`Failed to claim ${stripeEvent.id}`, err);
+    return json(500, { error: "Claim failed" });
+  }
+  if (claim.outcome === "completed") {
     console.info(`Skipping duplicate delivery of ${stripeEvent.type} (${stripeEvent.id})`);
     return json(200, { received: true, duplicate: true });
+  }
+  if (claim.outcome === "in_flight") {
+    // Another delivery is mid-flight. Its outcome is unknown, so acking here
+    // could lose the event — ask Stripe to come back once the lease settles.
+    console.warn(`${stripeEvent.id} is already being processed — asking for a retry`);
+    return json(500, { error: "Event already in flight" });
   }
 
   try {
@@ -83,6 +103,7 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
           secondsQuota: seconds,
           comped: false,
           resetUsage: true,
+          resetUsageKey: stripeEvent.id,
           stripeCustomerId: customerId,
           stripeSubscriptionId: subId ?? null,
           currentPeriodEnd: periodEnd,
@@ -105,6 +126,7 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
           tier: account.tier,
           secondsQuota: TIER_SECONDS[account.tier], // full bundle now they're paying
           resetUsage: true,
+          resetUsageKey: stripeEvent.id,
           currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000).toISOString() : undefined,
         });
         break;
@@ -149,15 +171,27 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
         break;
     }
   } catch (err) {
-    // Genuinely retryable failure: drop the claim so Stripe's redelivery is
-    // processed rather than skipped as a duplicate, then ask for the retry.
+    // Genuinely retryable failure. The switch bodies are multi-step, so part of
+    // the work may already have landed — the retry is safe because the grants
+    // themselves are keyed by event id. Drop our lease so Stripe's redelivery
+    // runs now rather than waiting the lease out.
     console.error(`Error handling ${stripeEvent.type}`, err);
     try {
-      await releaseStripeEvent(stripeEvent.id);
+      await releaseStripeEvent(stripeEvent.id, claim.token);
     } catch (releaseErr) {
       console.error(`Failed to release claim on ${stripeEvent.id}`, releaseErr);
     }
     return json(500, { error: "Handler error" });
+  }
+
+  try {
+    if (!(await completeStripeEvent(stripeEvent.id, claim.token))) {
+      console.warn(`Lease on ${stripeEvent.id} was stolen before it completed`);
+    }
+  } catch (err) {
+    // Handling succeeded; only the bookkeeping failed. Ack anyway — a 500 would
+    // buy a redundant retry of work that already landed.
+    console.error(`Failed to record ${stripeEvent.id} as handled`, err);
   }
 
   return json(200, { received: true });
