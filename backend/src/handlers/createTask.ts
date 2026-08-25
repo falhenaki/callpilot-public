@@ -5,11 +5,11 @@ import type {
 import { getAccount } from "../lib/accounts";
 import { getIdentity, UnauthorizedError } from "../lib/auth";
 import { badRequest, json, parseBody, paymentRequired, serverError, unauthorized } from "../lib/http";
-import { defaultCountry, isE164, normalizePhone, type PhoneContext } from "../lib/phone";
+import { defaultCountries, isE164, normalizePhone, type PhoneContext } from "../lib/phone";
 import { createAndPlanTask, FeatureError, QuotaError } from "../lib/taskCreation";
 import type { Business, CallStyleToggle } from "../lib/types";
 
-export { defaultCountry, normalizePhone };
+export { defaultCountries, normalizePhone };
 
 interface CreateTaskRequest {
   description?: string;
@@ -88,11 +88,11 @@ export async function handler(
 }
 
 export function normalizeBusinesses(input: Business[], ctx?: PhoneContext): Business[] {
-  const country = defaultCountry(ctx);
+  const countries = defaultCountries(ctx);
   return (input ?? [])
     .map((b) => ({
       name: b.name?.trim() ?? "",
-      phoneNumber: normalizePhone(b.phoneNumber ?? "", country),
+      phoneNumber: normalizePhone(b.phoneNumber ?? "", countries),
     }))
     .filter((b) => b.name || b.phoneNumber);
 }
