@@ -68,9 +68,9 @@ EventBridge (every minute) ──► runSchedules (fires due schedules ──►
 
 ### Stripe setup
 
-1. In **Stripe → Product catalog**, create three products, each with a recurring **monthly** price. Copy the **Price IDs** (`price_…`) into `.env` (`STRIPE_PRICE_STARTER/PRO/SCALE`).
-2. Copy your **secret key** (`sk_test_…`) into `STRIPE_SECRET_KEY`.
-3. After the first deploy, add a webhook endpoint in **Stripe → Developers → Webhooks** pointing at the `StripeWebhookUrl` output, subscribed to `checkout.session.completed`, `invoice.paid`, `customer.subscription.updated`, and `customer.subscription.deleted`. Copy its **signing secret** (`whsec_…`) into `STRIPE_WEBHOOK_SECRET` and redeploy.
+1. In **Stripe → Product catalog**, create three products, each with a recurring **monthly** price. Copy the **Price IDs** (`price_…`) into `.env` (`STRIPE_PRICE_STARTER/PRO/SCALE`) — these are not secrets and are deployed as Lambda env vars.
+2. Put your **secret key** (`sk_test_…`) into `STRIPE_SECRET_KEY` in `.env`, then push it to SSM (see [Secrets](#secrets)).
+3. After the first deploy, add a webhook endpoint in **Stripe → Developers → Webhooks** pointing at the `StripeWebhookUrl` output, subscribed to `checkout.session.completed`, `invoice.paid`, `customer.subscription.updated`, and `customer.subscription.deleted`. Push its **signing secret** (`whsec_…`) to `/callpilot/stripe-webhook-secret`. No redeploy needed — the webhook Lambda re-reads it within minutes.
 
 Starter checkout starts a **7-day free trial** (the card is collected but not charged). While trialing, the account gets a reduced balance (`STARTER_TRIAL_SECONDS = 600`, i.e. 10 minutes); the full Starter bundle is granted when the first payment lands.
 
@@ -78,7 +78,7 @@ Starter checkout starts a **7-day free trial** (the card is collected but not ch
 
 Two kinds, both redeemed at **Billing → "Have a code?"** (`POST /billing/promo`):
 
-- **Admin comp code** — `ADMIN_PROMO_CODE` in `.env`. Comps an account outright (unlimited minutes, bypasses Stripe). A strong default is in `.env.example` — **change it to your own**. It's compared with a constant-time check and never returned to the client.
+- **Admin comp code** — lives in SSM at `/callpilot/admin-promo-code` (see [Secrets](#secrets)). Comps an account outright (unlimited minutes, bypasses Stripe). A strong default is in `.env.example` — **change it to your own**. It's compared with a constant-time check and never returned to the client.
 - **Trial codes** — DynamoDB items minted out of band with `scripts/create-promo.mjs`, each granting a fixed bundle of minutes with a redemption cap and expiry. Redemption is transactional (one marker per redeemer), so a code can't be double-spent or over-redeemed. They only apply to accounts without an active plan.
 
 ```sh
@@ -95,13 +95,40 @@ AWS_PROFILE=callpilot node scripts/create-promo.mjs --code FRIEND-TRIAL --minute
 4. Optional: import a **SIP trunk** number the same way and put its id in `ELEVENLABS_SIP_PHONE_NUMBER_ID`. Leave it unset and every call goes over Twilio — menu-guarded numbers stay unreachable.
 5. In **Settings → Webhooks**, create a **post-call webhook** (you'll fill in the URL after the first deploy) and note the **HMAC secret**.
 
-### 2. Configure secrets
+### 2. Configure
 
 ```sh
 cp .env.example .env   # then fill in all values
 ```
 
-> For production, move these into AWS Secrets Manager; `.env` → Lambda env vars keeps the MVP simple.
+`.env` carries two kinds of value, and they take different paths to production:
+
+- **Non-secret config** — price ids, agent / phone-number ids, `TWILIO_ACCOUNT_SID` — is read by CDK at synth time and deployed as plain Lambda environment variables.
+- **Secrets** — every API key, webhook signing secret and the admin comp code — is **not** deployed. See below.
+
+#### Secrets
+
+Credentials live in SSM SecureStrings under `/callpilot/*`, set out of band. Only the parameter *name* is rendered into the CloudFormation template; each Lambda is granted `ssm:GetParameter` on exactly the parameters it needs and fetches the value at runtime (`backend/src/lib/secrets.ts`, cached per warm container).
+
+Push the secrets from `.env` into SSM once, with AWS creds for the CallPilot account:
+
+```sh
+AWS_PROFILE=callpilot node scripts/put-secrets.mjs         # dry run — prints what would change
+AWS_PROFILE=callpilot node scripts/put-secrets.mjs --yes   # write
+```
+
+| Parameter | From `.env` |
+| --- | --- |
+| `/callpilot/anthropic-api-key` | `ANTHROPIC_API_KEY` |
+| `/callpilot/elevenlabs-api-key` | `ELEVENLABS_API_KEY` |
+| `/callpilot/elevenlabs-webhook-secret` | `ELEVENLABS_WEBHOOK_SECRET` |
+| `/callpilot/stripe-secret-key` | `STRIPE_SECRET_KEY` |
+| `/callpilot/stripe-webhook-secret` | `STRIPE_WEBHOOK_SECRET` |
+| `/callpilot/twilio-auth-token` | `TWILIO_AUTH_TOKEN` |
+| `/callpilot/admin-promo-code` | `ADMIN_PROMO_CODE` |
+| `/callpilot/resend-api-key` | `RESEND_API_KEY` (verification emails) |
+
+**Rotating a key needs no redeploy** — put the new value (`scripts/put-secrets.mjs --yes --only STRIPE_SECRET_KEY`, or `aws ssm put-parameter --overwrite`) and running Lambdas pick it up within a few minutes.
 
 A missing value is only a warning during a local `npm run synth`/`npm run deploy`, so you can synth without a populated `.env`. The deploy workflow sets `STRICT_ENV=1`, which turns it into a synth error listing every missing var — an empty secret baked into the Lambdas would otherwise deploy green and only show up as broken billing/calls on live traffic. Set `STRICT_ENV=1` locally too when you want the same check.
 
@@ -110,12 +137,16 @@ A missing value is only a warning during a local `npm run synth`/`npm run deploy
 ```sh
 npm install
 
+# Push the secrets to SSM (once; see "Secrets" above)
+AWS_PROFILE=callpilot node scripts/put-secrets.mjs --yes
+
 # First deploy (backend + Cognito + empty site bucket)
 npm run deploy
 
 # Wire up webhooks using the stack outputs:
 #  - ElevenLabs post-call webhook → `ElevenLabsWebhookUrl`
-#  - Stripe webhook → `StripeWebhookUrl` (then put its whsec_… in .env and redeploy)
+#  - Stripe webhook → `StripeWebhookUrl` (put its whsec_… in .env, then
+#    `node scripts/put-secrets.mjs --yes --only STRIPE_WEBHOOK_SECRET` — no redeploy)
 
 # Build the frontend against the deployed API + Cognito, then redeploy to publish it
 cat > frontend/.env.local <<EOF
@@ -193,7 +224,6 @@ Auth is standard MCP OAuth: an unauthenticated request gets a `401` whose `WWW-A
 
 ## Notes & known limitations (MVP)
 
-- **Secrets in env vars**: keys are passed to Lambdas as plaintext env vars from `.env`. For production move them to Secrets Manager / SSM and grant read access instead.
 - **Stuck calls**: covered by the every-minute `sweepCalls` Lambda, which reconciles active tasks against the ElevenLabs conversation API — so a missing post-call webhook no longer strands a task in `calling`.
 - **SIP-trunk budgets aren't enforceable**: there is no hangup API for a trunk call, so a call on that path runs to the agent's 600s cap. `chooseProvider` only takes the trunk when that's affordable, and the sweeper logs loudly if it ever ends up unable to enforce a budget.
 - **Concurrency**: `launchTaskCalls` dials all businesses back-to-back; ElevenLabs/Twilio handle the parallel calls.

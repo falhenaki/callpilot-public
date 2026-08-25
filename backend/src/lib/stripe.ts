@@ -1,14 +1,18 @@
 import Stripe from "stripe";
 import { TIER_SECONDS, type Tier } from "./accounts";
+import { getStripeSecretKey } from "./secrets";
 
-let cached: Stripe | null = null;
+/**
+ * The secret key is fetched from SSM at runtime (see lib/secrets.ts), so the
+ * client can't be built at module load. It's rebuilt only when the key itself
+ * changes, so a rotation is picked up without a redeploy.
+ */
+let cached: { key: string; client: Stripe } | null = null;
 
-export function stripe(): Stripe {
-  if (cached) return cached;
-  const key = process.env.STRIPE_SECRET_KEY;
-  if (!key) throw new Error("Missing STRIPE_SECRET_KEY");
-  cached = new Stripe(key);
-  return cached;
+export async function stripe(): Promise<Stripe> {
+  const key = await getStripeSecretKey();
+  if (!cached || cached.key !== key) cached = { key, client: new Stripe(key) };
+  return cached.client;
 }
 
 export interface PlanDef {

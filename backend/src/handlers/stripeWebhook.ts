@@ -14,6 +14,7 @@ import {
   type StripeEventClaim,
 } from "../lib/ddb";
 import { json } from "../lib/http";
+import { getStripeWebhookSecret } from "../lib/secrets";
 import { planForPriceId, stripe } from "../lib/stripe";
 
 /**
@@ -38,11 +39,19 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
     ? Buffer.from(event.body ?? "", "base64").toString("utf8")
     : (event.body ?? "");
   const signature = event.headers["stripe-signature"];
-  const secret = process.env.STRIPE_WEBHOOK_SECRET ?? "";
+
+  // Resolved OUTSIDE the try below: that catch means "the caller sent a bad
+  // signature" and answers 400. A missing parameter name or an SSM failure is
+  // ours, not the caller's — it must throw so Stripe retries and ops sees it,
+  // rather than being reported back as an invalid signature.
+  // (constructEvent verifies the HMAC locally; the client is only needed for
+  // the API call further down.)
+  const secret = await getStripeWebhookSecret();
+  const client = await stripe();
 
   let stripeEvent: Stripe.Event;
   try {
-    stripeEvent = stripe().webhooks.constructEvent(rawBody, signature ?? "", secret);
+    stripeEvent = client.webhooks.constructEvent(rawBody, signature ?? "", secret);
   } catch (err) {
     console.warn("Stripe signature verification failed", err);
     return json(400, { error: "Invalid signature" });
@@ -85,7 +94,7 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
         let seconds = TIER_SECONDS.starter;
         let periodEnd: string | null = null;
         if (subId) {
-          const sub = await stripe().subscriptions.retrieve(subId);
+          const sub = await client.subscriptions.retrieve(subId);
           const plan = planForPriceId(sub.items.data[0]?.price.id);
           if (plan) {
             tier = plan.tier;

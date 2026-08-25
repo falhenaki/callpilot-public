@@ -12,6 +12,7 @@ import {
   PromoExhaustedError,
   redeemPromoCode,
 } from "../lib/promos";
+import { getAdminPromoCode } from "../lib/secrets";
 
 interface PromoRequest {
   code?: string;
@@ -25,7 +26,7 @@ function safeEqual(a: string, b: string): boolean {
 
 /**
  * POST /billing/promo — redeem a code. Two kinds:
- * - the admin comp code (env ADMIN_PROMO_CODE, never returned to clients),
+ * - the admin comp code (SSM /callpilot/admin-promo-code, never returned to clients),
  *   which fully comps the account;
  * - trial promo codes (DDB items minted with scripts/create-promo.mjs), which
  *   grant a limited bundle of call minutes to accounts without a plan.
@@ -44,8 +45,21 @@ export async function handler(
     }
 
     const provided = body.code?.trim() ?? "";
-    const expected = process.env.ADMIN_PROMO_CODE ?? "";
     if (!provided) return badRequest("Enter a code");
+
+    // An unreadable comp code must not take the trial codes below down with
+    // it — this endpoint serves both — so the redemption falls through to the
+    // DDB-backed path. But we can no longer tell whether `provided` IS the
+    // comp code, so a miss down there must not be reported as "invalid": the
+    // flag turns that into a 503 instead.
+    let expected = "";
+    let compCodeUnavailable = false;
+    try {
+      expected = await getAdminPromoCode();
+    } catch (err) {
+      compCodeUnavailable = true;
+      console.error("ERROR: admin comp code unavailable", err);
+    }
 
     if (expected && safeEqual(provided, expected)) {
       await getOrCreateAccount(userId, email);
@@ -62,7 +76,12 @@ export async function handler(
 
     // Not the admin code — try the DDB-backed trial codes.
     const promo = await getPromoCode(provided);
-    if (!promo) return json(403, { error: "That code isn't valid." });
+    if (!promo) {
+      if (compCodeUnavailable) {
+        return json(503, { error: "Couldn't check that code right now. Please try again shortly." });
+      }
+      return json(403, { error: "That code isn't valid." });
+    }
     if (promo.expiresAt && new Date(promo.expiresAt).getTime() < Date.now()) {
       return json(403, { error: "That code has expired." });
     }
