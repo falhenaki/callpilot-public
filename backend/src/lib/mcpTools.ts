@@ -13,6 +13,7 @@ import { isValidCron, nextCronRun } from "./cron";
 import { deleteSchedule, getSchedule, listSchedulesForUser, listTasksForUser, putSchedule } from "./ddb";
 import { isValidVoiceId, LANGUAGES, VOICES } from "./elevenlabs";
 import { normalizeBusinesses, validateTaskInput } from "../handlers/createTask";
+import type { PhoneContext } from "./phone";
 import { createAndPlanTask, FeatureError, QuotaError } from "./taskCreation";
 import { getTaskBundle, TaskForbiddenError, TaskNotFoundError } from "./taskRead";
 import { callLooksUnsuccessful, renderTranscript } from "./transcript";
@@ -35,7 +36,12 @@ const businessInput = z.object({
   name: z.string().describe("Business or person to call, e.g. \"Joe's Pizza\""),
   phone_number: z
     .string()
-    .describe("Phone number, ideally E.164 (e.g. +14155551234); US formats are normalized"),
+    .describe(
+      "Phone number in E.164, e.g. +14155551234 or +966551234567. US formats and " +
+        "national formats with a leading 0 are normalized, but a number with no " +
+        "country code is only accepted when the call language makes it unambiguous — " +
+        "prefer to include the country code.",
+    ),
 });
 
 const styleInput = z
@@ -177,7 +183,10 @@ export function buildMcpServer(identity: AuthIdentity): McpServer {
         name: b.name,
         phoneNumber: b.phone_number,
       }));
-      const error = validateTaskInput({ description: args.description, businesses });
+      // A number written without a country code is read against the call
+      // language (Arabic → Saudi), not assumed to be North American.
+      const phoneCtx: PhoneContext = { language: args.language };
+      const error = validateTaskInput({ description: args.description, businesses }, phoneCtx);
       if (error) return errText(error);
       const voiceError = voiceInputError(args.voice_id, args.language);
       if (voiceError) return errText(voiceError);
@@ -187,7 +196,7 @@ export function buildMcpServer(identity: AuthIdentity): McpServer {
           email,
           name,
           description: args.description.trim(),
-          businesses: normalizeBusinesses(businesses),
+          businesses: normalizeBusinesses(businesses, phoneCtx),
           voiceId: args.voice_id,
           language: args.language,
           context: args.context?.trim() || undefined,
@@ -438,7 +447,11 @@ export function buildMcpServer(identity: AuthIdentity): McpServer {
         name: b.name,
         phoneNumber: b.phone_number,
       }));
-      const taskError = validateTaskInput({ description: args.description, businesses });
+      const phoneCtx: PhoneContext = {
+        language: args.language,
+        callbackNumber: account.callbackNumber,
+      };
+      const taskError = validateTaskInput({ description: args.description, businesses }, phoneCtx);
       if (taskError) return errText(taskError);
       const voiceError = voiceInputError(args.voice_id, args.language);
       if (voiceError) return errText(voiceError);
@@ -469,7 +482,7 @@ export function buildMcpServer(identity: AuthIdentity): McpServer {
         userId,
         title: description.length > 64 ? `${description.slice(0, 61)}...` : description,
         description,
-        businesses: normalizeBusinesses(businesses),
+        businesses: normalizeBusinesses(businesses, phoneCtx),
         voiceId: args.voice_id,
         language: args.language,
         context: args.context?.trim() || undefined,

@@ -8,6 +8,7 @@ import { getIdentity, UnauthorizedError } from "../lib/auth";
 import { isValidCron, nextCronRun } from "../lib/cron";
 import { putSchedule } from "../lib/ddb";
 import { badRequest, json, parseBody, paymentRequired, serverError, unauthorized } from "../lib/http";
+import type { PhoneContext } from "../lib/phone";
 import { normalizeBusinesses, validateTaskInput } from "./createTask";
 import { CALL_STYLE_TOGGLES, type Business, type CallStyleToggle, type Recurrence, type Schedule } from "../lib/types";
 
@@ -48,7 +49,13 @@ export async function handler(
       );
     }
 
-    const taskError = validateTaskInput(body);
+    // Numbers written without a country code are read against the account's
+    // own callback number first, then the call language (Arabic → Saudi).
+    const phoneCtx: PhoneContext = {
+      language: body.language,
+      callbackNumber: account.callbackNumber,
+    };
+    const taskError = validateTaskInput(body, phoneCtx);
     if (taskError) return badRequest(taskError);
 
     const recurrence: Recurrence = body.recurrence === "cron" ? "cron" : "once";
@@ -78,7 +85,7 @@ export async function handler(
       userId,
       title: description.length > 64 ? `${description.slice(0, 61)}...` : description,
       description,
-      businesses: normalizeBusinesses(body.businesses!),
+      businesses: normalizeBusinesses(body.businesses!, phoneCtx),
       voiceId: body.voiceId,
       language: body.language,
       context: body.context?.trim() || undefined,
