@@ -312,6 +312,13 @@ function conditionFailedOn(err: unknown, index: number): boolean {
   return reasons?.[index]?.Code === "ConditionalCheckFailed";
 }
 
+/** Drop the retry marker on a call that is settled; never fatal to the charge. */
+async function settle(taskId: string, callId: string): Promise<void> {
+  await clearChargePending(taskId, callId).catch((err) =>
+    console.error(`chargeCall: could not settle ${taskId}/${callId}`, err),
+  );
+}
+
 /**
  * Charge one finished call against the account's quota — the single entry point
  * for call billing, so every path (poll-driven reconcile, the ElevenLabs
@@ -332,13 +339,19 @@ export async function chargeCall(
   durationSecs: number | undefined,
   comped: boolean,
 ): Promise<ChargeResult> {
-  // Comped accounts bypass quota, so there is nothing to charge or to guard.
-  if (comped || !durationSecs) {
-    await clearChargePending(taskId, callId).catch((err) =>
-      console.error(`chargeCall: could not settle ${taskId}/${callId}`, err),
-    );
+  // Comped accounts bypass quota whatever the call ran to, so any marker on the
+  // call is stale and safe to drop.
+  if (comped) {
+    await settle(taskId, callId);
     return "not-billable";
   }
+
+  // Having no duration is only *this* caller's view of the call: the webhook's
+  // duration is optional metadata and reconcile's can be absent too, while
+  // another path may already have marked the call pending off a real one.
+  // Clearing here would drop that charge for good, so leave the marker alone —
+  // the sweep reads the duration off the call item itself and settles it there.
+  if (!durationSecs) return "not-billable";
 
   const secs = billableSeconds(durationSecs);
   try {
@@ -372,9 +385,7 @@ export async function chargeCall(
     // The call already carries a charge (or no longer exists) — settled either
     // way, so drop the marker rather than retrying forever.
     if (conditionFailedOn(err, 0)) {
-      await clearChargePending(taskId, callId).catch((e) =>
-        console.error(`chargeCall: could not settle ${taskId}/${callId}`, e),
-      );
+      await settle(taskId, callId);
       return "already-charged";
     }
     // No account row to charge, or the write failed. Nothing was deducted (the

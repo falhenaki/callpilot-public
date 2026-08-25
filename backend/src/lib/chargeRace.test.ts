@@ -73,10 +73,22 @@ const ddbMocks = vi.hoisted(() => ({ updateTask: vi.fn(async () => {}) }));
 vi.mock("./ddb", () => ({
   callKey: (taskId: string, callId: string) => ({ PK: `TASK#${taskId}`, SK: `CALL#${callId}` }),
   updateCall: vi.fn(async (_taskId: string, callId: string, attrs: Record<string, unknown>) => {
-    h.items.set(callId, { ...h.items.get(callId), ...attrs });
+    const item: Record<string, unknown> = { ...h.items.get(callId) };
+    // buildUpdate drops undefined values, so an absent optional field leaves
+    // whatever another path already stored in place.
+    for (const [k, v] of Object.entries(attrs)) if (v !== undefined) item[k] = v;
+    h.items.set(callId, item);
   }),
   clearChargePending: vi.fn(async (_taskId: string, callId: string) => {
     const item = { ...h.items.get(callId) };
+    delete item.chargePending;
+    h.items.set(callId, item);
+  }),
+  writeOffChargePending: vi.fn(async (_taskId: string, callId: string) => {
+    const item: Record<string, unknown> = {
+      ...h.items.get(callId),
+      chargeWrittenOff: "2026-08-25T12:00:00.000Z",
+    };
     delete item.chargePending;
     h.items.set(callId, item);
   }),
@@ -95,7 +107,7 @@ vi.mock("./elevenlabs", () => ({
 const { reconcileTask, chargePendingCalls } = await import("./sync");
 const { handler: webhookHandler } = await import("../handlers/elevenLabsWebhook");
 
-function webhookEvent(durationSecs: number): APIGatewayProxyEventV2 {
+function webhookEvent(durationSecs?: number): APIGatewayProxyEventV2 {
   return {
     isBase64Encoded: false,
     headers: { "elevenlabs-signature": "sig" },
@@ -105,7 +117,7 @@ function webhookEvent(durationSecs: number): APIGatewayProxyEventV2 {
         conversation_id: "conv1",
         status: "done",
         transcript: [],
-        metadata: { call_duration_secs: durationSecs },
+        metadata: durationSecs === undefined ? {} : { call_duration_secs: durationSecs },
         analysis: { transcript_summary: "Booked", call_successful: "success" },
       },
     }),
@@ -113,7 +125,7 @@ function webhookEvent(durationSecs: number): APIGatewayProxyEventV2 {
 }
 
 const reconcile = () => reconcileTask(TASK, [callItem("c1")]);
-const webhook = (durationSecs: number) => webhookHandler(webhookEvent(durationSecs));
+const webhook = (durationSecs?: number) => webhookHandler(webhookEvent(durationSecs));
 const sweepPending = () =>
   chargePendingCalls([...h.items.entries()].filter(([, v]) => v.chargePending).map(([k]) => callItem(k)));
 
@@ -275,10 +287,29 @@ describe("charges that don't settle when the call finishes", () => {
     const stale = vi.spyOn(console, "error").mockImplementation(() => {});
     h.items.set("c1", { ...h.items.get("c1"), updatedAt: "2026-08-01T00:00:00.000Z" });
     await sweepPending();
-    expect(stale).toHaveBeenCalledWith(expect.stringContaining("giving up on the charge"));
+    expect(stale).toHaveBeenCalledWith(expect.stringContaining("BILLING WRITE-OFF"));
     expect(h.items.get("c1")).not.toHaveProperty("chargePending");
+    // Forfeited seconds stay on the item, so they can be found after the alarm.
+    expect(h.items.get("c1")).toHaveProperty("chargeWrittenOff");
     expect(h.increments).toEqual([]);
     stale.mockRestore();
+  });
+
+  // ElevenLabs' post-call metadata is optional, so the webhook can arrive with
+  // no duration at all. "Nothing to charge" is that caller's view only — the
+  // reconciler already marked this call owing off a real 35s.
+  it("keeps a marker another path wrote when this caller has no duration", async () => {
+    h.failCharge = true;
+    await reconcile();
+    expect(h.items.get("c1")).toMatchObject({ chargePending: true, durationSecs: 35 });
+
+    h.failCharge = false;
+    await webhook();
+    expect(h.increments).toEqual([]);
+    expect(h.items.get("c1")).toMatchObject({ chargePending: true });
+
+    await sweepPending();
+    expect(h.increments).toEqual([120]);
   });
 
   // The call is already terminal by the time the charge is attempted, so

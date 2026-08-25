@@ -1,11 +1,11 @@
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { chargeCall, chargePendingMarker, getAccount } from "./accounts";
 import {
-  clearChargePending,
   getCallsForTask,
   getTask,
   updateCall,
   updateTaskIfStatus,
+  writeOffChargePending,
 } from "./ddb";
 import { getConversation } from "./elevenlabs";
 import { hasSpeech } from "./transcript";
@@ -22,6 +22,11 @@ const STUCK_SECS = 660;
 // exists or never will, and an item that can never settle would otherwise sit in
 // the sweep's scan forever.
 const CHARGE_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+// The pending set is unbounded (a bad deploy can strand a whole batch), and each
+// retry is a transaction plus two reads, so fan out a few at a time rather than
+// all at once — the sweep shares its table capacity with live calls.
+const CHARGE_RETRY_CONCURRENCY = 5;
 
 export interface ReconcileResult {
   changed: boolean;
@@ -133,33 +138,44 @@ export async function reconcileTask(task: Task, calls: Call[]): Promise<Reconcil
  * settle is dropped loudly instead of being retried every minute forever.
  */
 export async function chargePendingCalls(calls: Call[]): Promise<void> {
+  const queue = [...calls];
+  const workers = Math.min(CHARGE_RETRY_CONCURRENCY, queue.length);
   await Promise.all(
-    calls.map(async (call) => {
-      try {
-        const owedSince = new Date(call.updatedAt).getTime();
-        if (Date.now() - owedSince > CHARGE_RETRY_WINDOW_MS) {
-          console.error(
-            `sweep: giving up on the charge for call ${call.callId} (task ${call.taskId}), owed since ${call.updatedAt}`,
-          );
-          await clearChargePending(call.taskId, call.callId);
-          return;
-        }
-        const task = await getTask(call.taskId);
-        if (!task) return;
-        const account = await getAccount(task.userId);
-        const result = await chargeCall(
-          task.userId,
-          call.taskId,
-          call.callId,
-          call.durationSecs,
-          account?.comped ?? false,
-        );
-        if (result === "charged") {
-          console.log(`sweep: charged pending call ${call.callId} (task ${call.taskId})`);
-        }
-      } catch (err) {
-        console.error(`sweep: pending charge failed for ${call.callId}`, err);
+    Array.from({ length: workers }, async () => {
+      for (let call = queue.shift(); call; call = queue.shift()) {
+        await settlePendingCall(call);
       }
     }),
   );
+}
+
+async function settlePendingCall(call: Call): Promise<void> {
+  try {
+    const owedSince = new Date(call.updatedAt).getTime();
+    if (Date.now() - owedSince > CHARGE_RETRY_WINDOW_MS) {
+      // Forfeited revenue: alarmed on this literal, and stamped on the call
+      // item by writeOffChargePending so it can be found again afterwards.
+      console.error(
+        `sweep: BILLING WRITE-OFF — giving up on the charge for call ${call.callId} ` +
+          `(task ${call.taskId}), ${call.durationSecs ?? 0}s owed since ${call.updatedAt}`,
+      );
+      await writeOffChargePending(call.taskId, call.callId);
+      return;
+    }
+    const task = await getTask(call.taskId);
+    if (!task) return;
+    const account = await getAccount(task.userId);
+    const result = await chargeCall(
+      task.userId,
+      call.taskId,
+      call.callId,
+      call.durationSecs,
+      account?.comped ?? false,
+    );
+    if (result === "charged") {
+      console.log(`sweep: charged pending call ${call.callId} (task ${call.taskId})`);
+    }
+  } catch (err) {
+    console.error(`sweep: pending charge failed for ${call.callId}`, err);
+  }
 }

@@ -299,6 +299,28 @@ export async function clearChargePending(taskId: string, callId: string): Promis
   }
 }
 
+/**
+ * Give up on a charge that can never settle. Drops the retry marker so the call
+ * leaves the sweep, but stamps `chargeWrittenOff` on the item so the forfeited
+ * seconds stay auditable in the table rather than living only in a log line.
+ */
+export async function writeOffChargePending(taskId: string, callId: string): Promise<void> {
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: callKey(taskId, callId),
+        UpdateExpression: "SET chargeWrittenOff = :now REMOVE chargePending",
+        ConditionExpression: "attribute_exists(SK)",
+        ExpressionAttributeValues: { ":now": new Date().toISOString() },
+      }),
+    );
+  } catch (err) {
+    if (err instanceof Error && err.name === "ConditionalCheckFailedException") return;
+    throw err;
+  }
+}
+
 export async function findCallByConversationId(conversationId: string): Promise<Call | null> {
   const res = await doc.send(
     new QueryCommand({

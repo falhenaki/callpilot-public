@@ -123,6 +123,8 @@ export interface Call {
    * a charge survives a failed deduction instead of being lost.
    */
   chargePending?: boolean;
+  /** ISO timestamp a charge was given up on — seconds owed but never billed. */
+  chargeWrittenOff?: string;
   transcript?: TranscriptTurn[];
   summary?: string;
   durationSecs?: number;

@@ -143,10 +143,13 @@ describe("chargeCall", () => {
     expect(clearChargePending).toHaveBeenCalledWith("t1", "c1");
   });
 
-  it("charges nothing when the duration is missing or zero", async () => {
+  // Only this caller's view of the call — another path may have marked it
+  // pending off a real duration, and clearing here would drop that charge.
+  it("charges nothing when the duration is missing or zero, and settles nothing", async () => {
     await expect(chargeCall("u1", "t1", "c1", undefined, false)).resolves.toBe("not-billable");
     await expect(chargeCall("u1", "t1", "c1", 0, false)).resolves.toBe("not-billable");
     expect(chargeTransaction()).toBeNull();
+    expect(clearChargePending).not.toHaveBeenCalled();
   });
 
   // No account row: the transaction is refused as a whole, so nothing is

@@ -19,9 +19,10 @@ const GRACE_SECONDS = 10;
  *     finished call is recovered instead of lost.
  */
 export async function handler(): Promise<void> {
-  const [calls, pending] = await Promise.all([listCallingCalls(), listChargePendingCalls()]);
-  if (calls.length === 0 && pending.length === 0) return;
-
+  // Job 1 is time-critical — every minute an over-budget call keeps running is
+  // money — so it starts from the indexed in-flight query and never waits on
+  // the pending-charge Scan, which is read further down.
+  const calls = await listCallingCalls();
   const now = Date.now();
 
   // 1. Enforce per-call time budgets.
@@ -61,5 +62,6 @@ export async function handler(): Promise<void> {
   );
 
   // 3. Settle any charge that didn't land when its call finished.
+  const pending = await listChargePendingCalls();
   if (pending.length > 0) await chargePendingCalls(pending);
 }

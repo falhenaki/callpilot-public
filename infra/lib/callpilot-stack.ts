@@ -470,7 +470,17 @@ export class CallPilotStack extends cdk.Stack {
       { fn: getCallAudioFn, name: "GetCallAudioFn" },
       { fn: cancelCallFn, name: "CancelCallFn" },
       { fn: cognitoCustomMessageFn, name: "CognitoCustomMessageFn" },
-      { fn: sweepCallsFn, name: "SweepCallsFn", errorsPerPeriod: 3, dlq: sweepDlq, scheduleRatePerHour: 60 },
+      {
+        fn: sweepCallsFn,
+        name: "SweepCallsFn",
+        errorsPerPeriod: 3,
+        dlq: sweepDlq,
+        scheduleRatePerHour: 60,
+        // Forfeited call revenue. The sweep only gives up on a charge it could
+        // never settle in 24h, so one is worth a look — and the errors alarm
+        // above tolerates 3 per period, which would swallow it.
+        extraLogAlarms: [{ name: "BillingWriteOffs", pattern: '"BILLING WRITE-OFF"' }],
+      },
       { fn: getMeFn, name: "GetMeFn" },
       { fn: updateProfileFn, name: "UpdateProfileFn" },
       { fn: checkoutFn, name: "CreateCheckoutFn" },
