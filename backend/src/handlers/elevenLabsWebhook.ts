@@ -1,11 +1,10 @@
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
-import { billableSeconds, getAccount, incrementSecondsUsed } from "../lib/accounts";
+import { chargeCall, getAccount } from "../lib/accounts";
 import {
   findCallByConversationId,
   getCallsForTask,
   getTask,
-  markCallCharged,
   updateCall,
   updateTask,
 } from "../lib/ddb";
@@ -80,11 +79,10 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
 
   const [task, calls] = await Promise.all([getTask(call.taskId), getCallsForTask(call.taskId)]);
 
-  // Charge the actual call time exactly once.
-  if (task && durationSecs && (await markCallCharged(call.taskId, call.callId))) {
+  // Charge the call's billable time exactly once.
+  if (task && durationSecs) {
     const account = await getAccount(task.userId);
-    if (account && !account.comped)
-      await incrementSecondsUsed(task.userId, billableSeconds(durationSecs));
+    await chargeCall(task.userId, call.taskId, call.callId, durationSecs, account?.comped ?? false);
   }
 
   // If that was the last outstanding call, generate the report.

@@ -5,6 +5,7 @@ import {
   QueryCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
+import { markCallCharged } from "./ddb";
 
 const TABLE_NAME = process.env.TABLE_NAME ?? "";
 
@@ -292,6 +293,27 @@ export async function incrementSecondsUsed(userId: string, by: number): Promise<
     }),
   );
   return (res.Attributes?.secondsUsed as number) ?? 0;
+}
+
+/**
+ * Charge one finished call against the account's quota — the single entry point
+ * for call billing, so every path (poll-driven reconcile and the ElevenLabs
+ * post-call webhook, whichever wins the race) charges the same amount exactly
+ * once. `markCallCharged` is the idempotency guard; `billableSeconds` applies
+ * the per-call minimum. Returns true if this call consumed quota.
+ */
+export async function chargeCall(
+  userId: string,
+  taskId: string,
+  callId: string,
+  durationSecs: number | undefined,
+  comped: boolean,
+): Promise<boolean> {
+  // Comped accounts bypass quota, so there is nothing to charge or to guard.
+  if (comped || !durationSecs) return false;
+  if (!(await markCallCharged(taskId, callId))) return false;
+  await incrementSecondsUsed(userId, billableSeconds(durationSecs));
+  return true;
 }
 
 export function secondsRemaining(account: Account): number {

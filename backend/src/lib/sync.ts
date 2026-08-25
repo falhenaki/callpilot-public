@@ -1,6 +1,6 @@
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
-import { billableSeconds, getAccount, incrementSecondsUsed } from "./accounts";
-import { getCallsForTask, markCallCharged, updateCall, updateTaskIfStatus } from "./ddb";
+import { chargeCall, getAccount } from "./accounts";
+import { getCallsForTask, updateCall, updateTaskIfStatus } from "./ddb";
 import { getConversation } from "./elevenlabs";
 import { hasSpeech } from "./transcript";
 import { TERMINAL_CALL_STATUSES, type Call, type Task, type TranscriptTurn } from "./types";
@@ -20,10 +20,10 @@ export interface ReconcileResult {
 
 /**
  * Reconcile a task's in-flight calls against ElevenLabs. Completed calls get
- * their transcript/summary stored, are marked done, and have their actual
- * duration deducted from the account (once). In-progress calls return their
- * partial transcript for a live view. When every call is terminal, report
- * generation is kicked off. Safe to run on every poll.
+ * their transcript/summary stored, are marked done, and have their billable
+ * duration deducted from the account (once, via `chargeCall`). In-progress
+ * calls return their partial transcript for a live view. When every call is
+ * terminal, report generation is kicked off. Safe to run on every poll.
  */
 export async function reconcileTask(task: Task, calls: Call[]): Promise<ReconcileResult> {
   if (task.status !== "calling") return { changed: false, live: {} };
@@ -64,9 +64,7 @@ export async function reconcileTask(task: Task, calls: Call[]): Promise<Reconcil
                 durationSecs: conv.durationSecs,
                 ...(hasSpeech(conv.transcript) ? {} : { error: "Call did not complete." }),
               });
-              if (!comped && conv.durationSecs && (await markCallCharged(task.taskId, call.callId))) {
-                await incrementSecondsUsed(task.userId, billableSeconds(conv.durationSecs));
-              }
+              await chargeCall(task.userId, task.taskId, call.callId, conv.durationSecs, comped);
               changed = true;
               return;
             }
@@ -82,10 +80,7 @@ export async function reconcileTask(task: Task, calls: Call[]): Promise<Reconcil
               ? { error: "Call was not answered or failed" }
               : {}),
           });
-          // Charge the actual call time exactly once.
-          if (!comped && conv.durationSecs && (await markCallCharged(task.taskId, call.callId))) {
-            await incrementSecondsUsed(task.userId, conv.durationSecs);
-          }
+          await chargeCall(task.userId, task.taskId, call.callId, conv.durationSecs, comped);
           changed = true;
         } catch (err) {
           console.error(`reconcile: call ${call.callId} failed`, err);
