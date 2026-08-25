@@ -27,7 +27,7 @@ const MIN_CALL_SECONDS = 20;
  * Otherwise we stay on Twilio and accept that the menu will defeat the agent,
  * because overspending a user's balance is the worse failure.
  */
-function chooseProvider(task: Task, perCallSecs: number | undefined): TelephonyProvider {
+export function chooseProvider(task: Task, perCallSecs: number | undefined): TelephonyProvider {
   if (!task.plan?.expectsPhoneMenu) return "twilio";
   if (!sipTrunkAvailable()) {
     console.warn(

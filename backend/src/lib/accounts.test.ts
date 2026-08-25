@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Account, Tier } from "./accounts";
 
 // accounts.ts builds a DynamoDB document client at module load; swap it for a
 // spy so we can assert on what the charge transaction actually writes.
@@ -27,9 +28,15 @@ vi.mock("./ddb", () => ({
   clearChargePending,
 }));
 
-const { MIN_BILLABLE_SECONDS, billableSeconds, chargeCall, chargePendingMarker } = await import(
-  "./accounts"
-);
+const {
+  MIN_BILLABLE_SECONDS,
+  billableSeconds,
+  canSchedule,
+  chargeCall,
+  chargePendingMarker,
+  maxBusinessesPerTask,
+  secondsRemaining,
+} = await import("./accounts");
 
 interface TransactItem {
   Update: {
@@ -92,6 +99,10 @@ describe("billableSeconds", () => {
   it("rounds to whole seconds", () => {
     expect(billableSeconds(200.4)).toBe(200);
     expect(billableSeconds(200.5)).toBe(201);
+  });
+
+  it("never credits the account for a negative duration", () => {
+    expect(billableSeconds(-30)).toBe(MIN_BILLABLE_SECONDS);
   });
 });
 
@@ -189,5 +200,76 @@ describe("charge call sites", () => {
       .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && !f.endsWith("accounts.ts"))
       .filter((f) => readFileSync(join(srcDir, f), "utf8").includes("secondsUsed :"));
     expect(offenders).toEqual([]);
+  });
+});
+
+function account(overrides: Partial<Account> = {}): Account {
+  return {
+    userId: "u1",
+    email: "u1@example.com",
+    tier: "starter",
+    secondsQuota: 3600,
+    secondsUsed: 0,
+    comped: false,
+    createdAt: "2026-08-01T00:00:00.000Z",
+    updatedAt: "2026-08-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("secondsRemaining", () => {
+  it("returns the unused portion of the quota", () => {
+    expect(secondsRemaining(account({ secondsQuota: 3600, secondsUsed: 600 }))).toBe(3000);
+    expect(secondsRemaining(account({ secondsQuota: 3600, secondsUsed: 0 }))).toBe(3600);
+  });
+
+  it("never goes negative when usage overshoots the quota", () => {
+    expect(secondsRemaining(account({ secondsQuota: 600, secondsUsed: 900 }))).toBe(0);
+    expect(secondsRemaining(account({ secondsQuota: 0, secondsUsed: 0 }))).toBe(0);
+  });
+
+  it("is unbounded for comped accounts", () => {
+    expect(secondsRemaining(account({ comped: true, secondsQuota: 0, secondsUsed: 99999 }))).toBe(
+      Number.POSITIVE_INFINITY,
+    );
+  });
+
+  it("treats missing counters as zero", () => {
+    const partial = account({
+      secondsQuota: undefined as unknown as number,
+      secondsUsed: undefined as unknown as number,
+    });
+    expect(secondsRemaining(partial)).toBe(0);
+  });
+});
+
+describe("maxBusinessesPerTask", () => {
+  it("allows Pro and Scale to shop around", () => {
+    expect(maxBusinessesPerTask(account({ tier: "pro" }))).toBe(5);
+    expect(maxBusinessesPerTask(account({ tier: "scale" }))).toBe(10);
+    expect(maxBusinessesPerTask(account({ tier: "none", comped: true }))).toBe(10);
+  });
+
+  it("limits Free and Starter to a single number", () => {
+    for (const tier of ["none", "trial", "starter"] as Tier[]) {
+      expect(maxBusinessesPerTask(account({ tier }))).toBe(1);
+    }
+  });
+});
+
+describe("canSchedule", () => {
+  it("is a Pro-and-above feature", () => {
+    expect(canSchedule(account({ tier: "pro" }))).toBe(true);
+    expect(canSchedule(account({ tier: "scale" }))).toBe(true);
+  });
+
+  it("is enabled by a comp regardless of tier", () => {
+    expect(canSchedule(account({ tier: "none", comped: true }))).toBe(true);
+  });
+
+  it("is off for Free, trial and Starter", () => {
+    for (const tier of ["none", "trial", "starter"] as Tier[]) {
+      expect(canSchedule(account({ tier }))).toBe(false);
+    }
   });
 });
