@@ -74,7 +74,7 @@ function accountKey(userId: string) {
 }
 
 function clean(item: Record<string, unknown>): Account {
-  const { PK, SK, GSI2PK, type, ...rest } = item;
+  const { PK, SK, GSI2PK, type, usageResetEvents, ...rest } = item;
   return rest as unknown as Account;
 }
 
@@ -165,19 +165,33 @@ export async function findAccountByStripeCustomer(customerId: string): Promise<A
   return item ? clean(item) : null;
 }
 
-/** Apply a subscription change (from Stripe) or a promo comp. */
+/**
+ * Apply a subscription change (from Stripe) or a promo comp.
+ *
+ * Returns false when `resetUsageFor` names a grant this account has already
+ * applied, in which case *nothing* is written. Skipping the whole update (not
+ * just the reset) is deliberate: a replay carries the same tier/quota/period
+ * values it originally did, so re-applying them would only risk clobbering a
+ * newer event's values with stale ones.
+ */
 export async function setSubscription(
   userId: string,
   attrs: {
     tier: Tier;
     secondsQuota: number;
     comped?: boolean;
-    resetUsage?: boolean;
+    /**
+     * Zero `secondsUsed`, keyed by the grant doing it (the Stripe event id, or
+     * `PROMO#<code>`). The key — not a bare boolean — is the whole point: it
+     * makes the reset idempotent per grant, so a Stripe redelivery can't hand
+     * out a second bundle of call minutes. Omit to leave usage untouched.
+     */
+    resetUsageFor?: string;
     stripeCustomerId?: string;
     stripeSubscriptionId?: string | null;
     currentPeriodEnd?: string | null;
   },
-): Promise<void> {
+): Promise<boolean> {
   const names: Record<string, string> = { "#tier": "tier", "#type": "type" };
   const values: Record<string, unknown> = {
     ":tier": attrs.tier,
@@ -186,10 +200,19 @@ export async function setSubscription(
     ":now": new Date().toISOString(),
   };
   const sets = ["#tier = :tier", "secondsQuota = :quota", "#type = :type", "updatedAt = :now"];
+  const adds: string[] = [];
 
-  if (attrs.resetUsage) {
+  if (attrs.resetUsageFor) {
     values[":zero"] = 0;
     sets.push("secondsUsed = :zero");
+    // Remember every grant applied, not just the most recent one: two grants
+    // can land seconds apart (checkout.session.completed then invoice.paid),
+    // and a retry of the older one must still be recognised as already applied.
+    // ~35 bytes per grant, one grant per billing period — centuries away from
+    // the 400KB item limit.
+    values[":grant"] = attrs.resetUsageFor;
+    values[":grantSet"] = new Set([attrs.resetUsageFor]);
+    adds.push("usageResetEvents :grantSet");
   }
   if (attrs.comped !== undefined) {
     values[":comped"] = attrs.comped;
@@ -209,15 +232,31 @@ export async function setSubscription(
     sets.push("currentPeriodEnd = :cpe");
   }
 
-  await doc.send(
-    new UpdateCommand({
-      TableName: TABLE_NAME,
-      Key: accountKey(userId),
-      UpdateExpression: `SET ${sets.join(", ")}`,
-      ExpressionAttributeNames: names,
-      ExpressionAttributeValues: values,
-    }),
-  );
+  // Apply the grant only if this account hasn't already recorded it.
+  const guard = attrs.resetUsageFor
+    ? "attribute_not_exists(usageResetEvents) OR NOT contains(usageResetEvents, :grant)"
+    : undefined;
+
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: accountKey(userId),
+        UpdateExpression:
+          `SET ${sets.join(", ")}` + (adds.length ? ` ADD ${adds.join(", ")}` : ""),
+        ExpressionAttributeNames: names,
+        ExpressionAttributeValues: values,
+        ...(guard ? { ConditionExpression: guard } : {}),
+      }),
+    );
+    return true;
+  } catch (err) {
+    if (err instanceof Error && err.name === "ConditionalCheckFailedException") {
+      console.info(`Grant ${attrs.resetUsageFor} already applied to ${userId} — skipping`);
+      return false;
+    }
+    throw err;
+  }
 }
 
 /** Update the customer profile (name / callback number / knowledge) used on calls. */

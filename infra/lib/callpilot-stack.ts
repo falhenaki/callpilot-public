@@ -64,6 +64,10 @@ export class CallPilotStack extends cdk.Stack {
       partitionKey: { name: "PK", type: dynamodb.AttributeType.STRING },
       sortKey: { name: "SK", type: dynamodb.AttributeType.STRING },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      // Short-lived items (e.g. processed-webhook-event markers) set `ttl` to
+      // an epoch-seconds expiry and DynamoDB reaps them. Distinct from the ISO
+      // `expiresAt` on promo codes, which TTL ignores (it only reads numbers).
+      timeToLiveAttribute: "ttl",
       // Real customer data: every account, task, transcript, promo redemption
       // and Stripe linkage. Survive stack deletes and replacing updates, refuse
       // an API/console delete, and keep 35 days of point-in-time restore.
