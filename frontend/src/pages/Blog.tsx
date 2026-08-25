@@ -1,25 +1,26 @@
 import { ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
-import { POSTS, fmtDate } from "../blog";
+import { POSTS, postDate } from "../blog";
 import { Aurora } from "@/components/Aurora";
 import { Logomark } from "@/components/Logomark";
 import { Reveal } from "@/components/Reveal";
+import { useI18n } from "@/i18n";
 
 export default function Blog() {
+  // Post titles and bodies stay in their language of authorship; the surrounding
+  // chrome (kicker, dates, "Read", counts) follows the UI locale.
+  const { t, fmt } = useI18n();
   const [lead, ...rest] = POSTS;
   return (
     <div className="relative isolate overflow-hidden">
       <Aurora className="-z-10" intensity="subtle" />
 
       <header className="mx-auto max-w-2xl text-center">
-        <p className="telemetry text-primary">Dispatch</p>
+        <p className="telemetry text-primary">{t("blog.kicker")}</p>
         <h1 className="mt-3 text-balance text-4xl font-bold tracking-tight sm:text-5xl">
-          Notes from the line
+          {t("blog.title")}
         </h1>
-        <p className="mt-4 text-muted-foreground">
-          How we think about calling on your behalf — the product, the playbooks, and the rules we
-          call by.
-        </p>
+        <p className="mt-4 text-muted-foreground">{t("blog.body")}</p>
       </header>
 
       {/* Featured post */}
@@ -43,7 +44,7 @@ export default function Blog() {
             </span>
             {lead.region && <span className="telemetry text-muted-foreground">{lead.region}</span>}
             <span className="font-mono text-muted-foreground">
-              {fmtDate(lead.date)} · {lead.readMinutes} min read
+              {fmt.date(postDate(lead.date))} · {t("blog.readMinutes", { count: lead.readMinutes })}
             </span>
           </div>
           <h2 className="mt-4 max-w-2xl text-balance text-2xl font-bold tracking-tight sm:text-3xl">
@@ -67,9 +68,9 @@ export default function Blog() {
                 <span className="text-foreground/70">{lead.authorRole}</span>
               )}
             </span>
-            <span className="ml-auto inline-flex items-center gap-1.5 text-sm font-medium text-primary">
-              Read
-              <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
+            <span className="ms-auto inline-flex items-center gap-1.5 text-sm font-medium text-primary">
+              {t("blog.read")}
+              <ArrowRight className="size-4 flip-rtl nudge-fwd" aria-hidden />
             </span>
           </div>
         </Link>
@@ -103,7 +104,9 @@ export default function Blog() {
               <p className="mt-2 flex-1 text-sm text-muted-foreground">{post.excerpt}</p>
               <p className="mt-5 text-xs text-muted-foreground">
                 {post.author || post.authorRole} ·{" "}
-                <span className="font-mono">{fmtDate(post.date)} · {post.readMinutes} min</span>
+                <span className="font-mono">
+                  {fmt.date(postDate(post.date))} · {t("blog.minutes", { count: post.readMinutes })}
+                </span>
               </p>
               </div>
             </Link>

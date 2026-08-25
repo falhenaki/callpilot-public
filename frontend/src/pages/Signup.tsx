@@ -8,19 +8,17 @@ import { hasDraft, takePlanIntent } from "../draft";
 import { Field } from "./Login";
 import { Aurora } from "@/components/Aurora";
 import { Button } from "@/components/ui/button";
+import { isolate, useI18n } from "@/i18n";
+import type { StringKey } from "@/i18n";
 import { cn } from "@/lib/utils";
 
-const BENEFITS = [
-  "2 calls free, then $19/mo charged after a 7-day trial — cancel anytime",
-  "The agent asks, negotiates, books, and reports back",
-  "Set it up in under a minute",
-];
-
-const STEPS = ["Create account", "Verify email", "Start calling"];
+/** Progress rail labels, in order. */
+const STEPS: StringKey[] = ["signup.step1", "signup.step2", "signup.step3"];
 
 export default function Signup() {
   const { signIn } = useAuth();
   const navigate = useNavigate();
+  const { t, tList, fmt } = useI18n();
   const [step, setStep] = useState<"register" | "confirm" | "exists">("register");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -33,7 +31,7 @@ export default function Signup() {
     e.preventDefault();
     setError(null);
     if (!name.trim()) {
-      setError("Please enter your name");
+      setError(t("signup.nameRequired"));
       return;
     }
     setBusy(true);
@@ -41,7 +39,7 @@ export default function Signup() {
       await cognito.signUp(email.trim(), password, name.trim());
       setStep("confirm");
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : "Could not sign up";
+      const errMsg = err instanceof Error ? err.message : t("signup.signUpError");
       if (errMsg.includes("already exists")) {
         setStep("exists");
       } else {
@@ -73,7 +71,7 @@ export default function Signup() {
       // If they described a call before signing up, drop them into it.
       navigate(hasDraft() ? "/new" : "/");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not confirm");
+      setError(err instanceof Error ? err.message : t("signup.confirmError"));
       setBusy(false);
     }
   };
@@ -87,18 +85,15 @@ export default function Signup() {
         <Aurora className="-z-10" intensity="subtle" />
         <span className="inline-flex items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-medium text-foreground/90">
           <span className="size-1.5 rounded-full bg-primary shadow-[var(--glow-signal)]" aria-hidden="true" />
-          Free to start
+          {t("signup.freeToStart")}
         </span>
         <h1 className="mt-5 text-balance text-4xl font-bold leading-[1.1] tracking-tight">
-          Your first 2 calls are <span className="text-signal-gradient">on us.</span>
+          {t("signup.h1.lead")} <span className="text-signal-gradient">{t("signup.h1.highlight")}</span>
         </h1>
-        <p className="mt-4 text-pretty text-muted-foreground">
-          Hand off a call you’ve been dreading and get the answer back. Add a card, get your first two
-          calls free, and you’re only charged if you keep going.
-        </p>
+        <p className="mt-4 text-pretty text-muted-foreground">{t("signup.body")}</p>
 
         <ul className="mt-6 space-y-3">
-          {BENEFITS.map((b) => (
+          {tList("signup.benefits").map((b) => (
             <li key={b} className="flex items-start gap-3 text-sm">
               <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border border-primary/30 bg-primary/10 text-primary">
                 <Check className="size-3" aria-hidden="true" />
@@ -114,13 +109,8 @@ export default function Signup() {
               <Star key={i} className="size-3.5 fill-primary text-primary" />
             ))}
           </div>
-          <blockquote className="mt-2 text-pretty text-sm text-foreground/90">
-            “It talked my internet bill down by $240 and booked my dentist — I didn’t pick up the
-            phone once.”
-          </blockquote>
-          <figcaption className="mt-1 text-xs text-muted-foreground">
-            What CallPilot does on a single call.
-          </figcaption>
+          <blockquote className="mt-2 text-pretty text-sm text-foreground/90">{t("signup.quote")}</blockquote>
+          <figcaption className="mt-1 text-xs text-muted-foreground">{t("signup.quoteCaption")}</figcaption>
         </figure>
       </section>
 
@@ -140,10 +130,10 @@ export default function Signup() {
                       : "border border-border/70 bg-secondary/40 text-muted-foreground",
                 )}
               >
-                {i < activeStep ? <Check className="size-3" aria-hidden="true" /> : i + 1}
+                {i < activeStep ? <Check className="size-3" aria-hidden="true" /> : fmt.digits(i + 1)}
               </span>
               <span className={cn("hidden sm:inline", i === activeStep ? "font-medium text-foreground" : "text-muted-foreground")}>
-                {s}
+                {t(s)}
               </span>
               {i < STEPS.length - 1 && <span aria-hidden="true" className="h-px w-4 bg-border" />}
             </li>
@@ -155,30 +145,30 @@ export default function Signup() {
             onSubmit={register}
             className="mt-4 space-y-4 rounded-2xl border border-border/70 bg-card/50 p-6 shadow-lg backdrop-blur-sm"
           >
-            <h2 className="text-lg font-semibold tracking-tight">Create your free account</h2>
+            <h2 className="text-lg font-semibold tracking-tight">{t("signup.formTitle")}</h2>
             <Field
-              label="Your name"
+              label={t("signup.name")}
               type="text"
               value={name}
               onChange={setName}
               autoComplete="name"
               autoFocus
-              hint="So the agent can say who it’s calling on behalf of."
+              hint={t("signup.nameHint")}
             />
             <Field
-              label="Email"
+              label={t("signup.email")}
               type="email"
               value={email}
               onChange={setEmail}
               autoComplete="email"
             />
             <Field
-              label="Password"
+              label={t("signup.password")}
               type="password"
               value={password}
               onChange={setPassword}
               autoComplete="new-password"
-              hint="At least 8 characters, with upper, lower, and a number."
+              hint={t("signup.passwordHint")}
             />
             {error && (
               <p role="alert" className="text-sm text-destructive">
@@ -186,12 +176,12 @@ export default function Signup() {
               </p>
             )}
             <Button type="submit" disabled={busy} size="lg" className="w-full">
-              {busy ? "Creating…" : "Claim my 2 free calls"}
-              {!busy && <ArrowRight className="size-4" aria-hidden="true" />}
+              {busy ? t("signup.creating") : t("signup.claim")}
+              {!busy && <ArrowRight className="size-4 flip-rtl" aria-hidden="true" />}
             </Button>
             <p className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
               <ShieldCheck className="size-3.5" aria-hidden="true" />
-              2 calls free · card charged after 7 days · cancel anytime.
+              {t("signup.reassure")}
             </p>
           </form>
         ) : step === "confirm" ? (
@@ -201,34 +191,33 @@ export default function Signup() {
           >
             <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
               <PhoneCall className="size-4 text-primary" aria-hidden="true" />
-              You’re one step from your free calls
+              {t("signup.confirmTitle")}
             </h2>
             <p className="text-sm text-muted-foreground">
-              We sent a confirmation code to <span className="font-medium text-foreground">{email}</span>.
+              {t("signup.confirmBody", { email: isolate(email) })}
             </p>
-            <Field label="Confirmation code" type="text" value={code} onChange={setCode} autoFocus />
+            <Field label={t("signup.code")} type="text" value={code} onChange={setCode} autoFocus />
             {error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}
               </p>
             )}
             <Button type="submit" disabled={busy} size="lg" className="w-full">
-              {busy ? "Verifying…" : "Verify & start calling"}
+              {busy ? t("signup.verifying") : t("signup.verify")}
             </Button>
             <button
               type="button"
               onClick={() => cognito.resendCode(email.trim()).catch(() => {})}
               className="w-full text-xs text-muted-foreground transition-colors hover:text-foreground"
             >
-              Resend code
+              {t("signup.resend")}
             </button>
           </form>
         ) : (
           <div className="mt-4 space-y-4 rounded-2xl border border-border/70 bg-card/50 p-6 shadow-lg backdrop-blur-sm">
-            <h2 className="text-lg font-semibold tracking-tight">Account already exists</h2>
+            <h2 className="text-lg font-semibold tracking-tight">{t("signup.existsTitle")}</h2>
             <p className="text-sm text-muted-foreground">
-              We found an account for <span className="font-medium text-foreground">{email}</span>.
-              Did you already sign up?
+              {t("signup.existsBody", { email: isolate(email) })}
             </p>
             <div className="space-y-3">
               <Button
@@ -238,29 +227,29 @@ export default function Signup() {
                   cognito.resendCode(email.trim()).then(() => {
                     setStep("confirm");
                   }).catch((err) => {
-                    setError(err instanceof Error ? err.message : "Could not resend code");
+                    setError(err instanceof Error ? err.message : t("signup.resendError"));
                   });
                 }}
                 disabled={busy}
                 size="lg"
                 className="w-full"
               >
-                {busy ? "Sending…" : "Resend verification code"}
+                {busy ? t("signup.sending") : t("signup.resendVerification")}
               </Button>
               <Link
                 to="/login"
                 className="block text-center text-sm font-medium text-primary hover:underline"
               >
-                Try logging in instead
+                {t("signup.tryLogin")}
               </Link>
             </div>
           </div>
         )}
 
         <p className="mt-4 text-center text-sm text-muted-foreground">
-          Already have an account?{" "}
+          {t("signup.haveAccount")}{" "}
           <Link to="/login" className="font-medium text-primary underline-offset-4 hover:underline">
-            Log in
+            {t("signup.login")}
           </Link>
         </p>
       </section>

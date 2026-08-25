@@ -1,9 +1,11 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
-import { type IntakeTurn, runIntake } from "../lib/claude";
+import { type IntakeLocale, type IntakeTurn, isIntakeLocale, runIntake } from "../lib/claude";
 import { badRequest, json, serverError } from "../lib/http";
 
 interface IntakeRequest {
   history?: IntakeTurn[];
+  /** UI language the caller is reading; the assistant replies in it. */
+  locale?: string;
 }
 
 /**
@@ -32,7 +34,8 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
     );
     if (history.length > 40) return badRequest("Conversation too long");
 
-    const result = await runIntake(history);
+    const locale: IntakeLocale = isIntakeLocale(body.locale) ? body.locale : "en";
+    const result = await runIntake(history, locale);
     return json(200, result);
   } catch (err) {
     return serverError(err);

@@ -9,6 +9,9 @@ import { Logomark } from "@/components/Logomark";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Footer } from "@/components/Footer";
+import LocaleToggle from "@/components/LocaleToggle";
+import { useI18n } from "@/i18n";
+import type { StringKey } from "@/i18n";
 import { ScrollManager } from "@/components/ScrollManager";
 import Billing from "./pages/Billing";
 import Blog from "./pages/Blog";
@@ -29,9 +32,12 @@ import TaskList from "./pages/TaskList";
 
 export default function App() {
   const { status } = useAuth();
+  const { t } = useI18n();
 
   if (status === "loading") {
-    return <div className="grid min-h-screen place-items-center text-muted-foreground">Loading…</div>;
+    return (
+      <div className="grid min-h-screen place-items-center text-muted-foreground">{t("app.loading")}</div>
+    );
   }
 
   // Signed-in: app shell with a left sidebar (Task list B).
@@ -93,21 +99,22 @@ function Padded({ children }: { children: ReactNode }) {
   return <main className="mx-auto max-w-5xl px-4 pb-16 pt-24">{children}</main>;
 }
 
-const NAV = [
-  { to: "/", label: "Tasks", icon: ListChecks },
-  { to: "/schedules", label: "Schedules", icon: CalendarClock },
-  { to: "/billing", label: "Billing", icon: CreditCard },
-  { to: "/connect", label: "Connect AI", icon: Plug },
-  { to: "/profile", label: "Profile", icon: User },
+const NAV: { to: string; label: StringKey; icon: typeof ListChecks }[] = [
+  { to: "/", label: "nav.tasks", icon: ListChecks },
+  { to: "/schedules", label: "nav.schedules", icon: CalendarClock },
+  { to: "/billing", label: "nav.billing", icon: CreditCard },
+  { to: "/connect", label: "nav.connect", icon: Plug },
+  { to: "/profile", label: "nav.profile", icon: User },
 ];
 
 function Logo() {
+  const { t } = useI18n();
   return (
     <Link to="/" className="group flex items-center gap-2.5 text-lg font-semibold tracking-tight">
       <span className="flex size-8 items-center justify-center rounded-xl border border-primary/30 bg-primary/15 text-primary shadow-[var(--glow-soft)] transition-transform group-hover:scale-105">
         <Logomark className="size-4.5" />
       </span>
-      <span className="font-display">CallPilot</span>
+      <span className="font-display">{t("app.brand")}</span>
     </Link>
   );
 }
@@ -116,15 +123,16 @@ function Sidebar() {
   const { email, name, signOut } = useAuth();
   const { account } = useAccount();
   const { pathname } = useLocation();
+  const { t } = useI18n();
   const displayName = account?.name || name || null;
 
   return (
-    <aside className="glass sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-sidebar-border p-4 md:flex">
+    <aside className="glass sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-e border-sidebar-border p-4 md:flex">
       <Logo />
       <Button asChild className="mt-6 w-full">
         <Link to="/new">
           <Plus className="size-4" aria-hidden="true" />
-          New task
+          {t("nav.newTask")}
         </Link>
       </Button>
 
@@ -143,10 +151,10 @@ function Sidebar() {
               )}
             >
               {active && (
-                <span className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-primary shadow-[var(--glow-signal)]" />
+                <span className="absolute start-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-primary shadow-[var(--glow-signal)]" />
               )}
               <Icon className={cn("size-4", active && "text-primary")} aria-hidden="true" />
-              {label}
+              {t(label)}
             </Link>
           );
         })}
@@ -154,6 +162,7 @@ function Sidebar() {
 
       <div className="mt-auto space-y-3">
         <MinutesMeter account={account} />
+        <LocaleToggle className="w-full justify-center" />
         {(displayName || email) && (
           <Link
             to="/profile"
@@ -168,9 +177,9 @@ function Sidebar() {
         )}
         <button
           onClick={signOut}
-          className="w-full rounded-lg px-2.5 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
+          className="w-full rounded-lg px-2.5 py-2 text-start text-sm text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
         >
-          Sign out
+          {t("nav.signOut")}
         </button>
       </div>
     </aside>
@@ -178,12 +187,13 @@ function Sidebar() {
 }
 
 function MinutesMeter({ account }: { account: Account | null }) {
+  const { t, fmt } = useI18n();
   if (!account) return null;
   if (account.comped) {
     return (
       <div className="rounded-lg border border-border bg-secondary/40 p-3">
-        <p className="telemetry text-muted-foreground">Minutes</p>
-        <p className="mt-1 text-sm font-medium">Unlimited</p>
+        <p className="telemetry text-muted-foreground">{t("meter.minutes")}</p>
+        <p className="mt-1 text-sm font-medium">{t("meter.unlimited")}</p>
       </div>
     );
   }
@@ -197,8 +207,8 @@ function MinutesMeter({ account }: { account: Account | null }) {
         to="/billing"
         className="block rounded-lg border border-dashed border-border bg-card p-3 transition-colors hover:border-primary/40"
       >
-        <p className="telemetry text-muted-foreground">No minutes yet</p>
-        <p className="mt-1 text-sm font-medium underline-offset-2">Start your free trial →</p>
+        <p className="telemetry text-muted-foreground">{t("meter.none")}</p>
+        <p className="mt-1 text-sm font-medium underline-offset-2">{t("meter.startTrial")}</p>
       </Link>
     );
   }
@@ -207,7 +217,7 @@ function MinutesMeter({ account }: { account: Account | null }) {
   const low = leftMin <= Math.max(1, Math.round(quotaMin * 0.25));
   return (
     <Link to="/billing" className="block rounded-lg border border-border bg-card p-3 transition-colors hover:bg-secondary/40">
-      <p className="telemetry text-muted-foreground">Minutes left</p>
+      <p className="telemetry text-muted-foreground">{t("meter.left")}</p>
       <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
         <div
           className={cn("h-full rounded-full", low ? "bg-destructive" : "bg-primary shadow-[var(--glow-signal)]")}
@@ -215,7 +225,7 @@ function MinutesMeter({ account }: { account: Account | null }) {
         />
       </div>
       <p className={cn("mt-1.5 text-xs tabular-nums", low ? "text-destructive" : "text-muted-foreground")}>
-        {leftMin} / {quotaMin} min
+        {t("meter.usage", { left: fmt.number(leftMin), total: fmt.number(quotaMin) })}
       </p>
     </Link>
   );
@@ -225,6 +235,7 @@ function MinutesMeter({ account }: { account: Account | null }) {
 function MobileBar() {
   const { signOut } = useAuth();
   const { pathname } = useLocation();
+  const { t } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
 
   return (
@@ -235,11 +246,16 @@ function MobileBar() {
           <Button asChild size="sm">
             <Link to="/new">
               <Plus className="size-4" aria-hidden="true" />
-              New
+              {t("nav.new")}
             </Link>
           </Button>
-          <button onClick={() => setMenuOpen(!menuOpen)} className="p-1 text-muted-foreground hover:text-foreground">
-            {menuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+          <button
+            onClick={() => setMenuOpen(!menuOpen)}
+            aria-expanded={menuOpen}
+            aria-label={menuOpen ? t("nav.closeMenu") : t("nav.menu")}
+            className="p-1 text-muted-foreground hover:text-foreground"
+          >
+            {menuOpen ? <X className="size-5" aria-hidden="true" /> : <Menu className="size-5" aria-hidden="true" />}
           </button>
         </div>
       </header>
@@ -255,22 +271,23 @@ function MobileBar() {
                   to={to}
                   onClick={() => setMenuOpen(false)}
                   className={cn(
-                    "flex items-center gap-2.5 border-l-4 px-4 py-3 text-sm transition-colors",
+                    "flex items-center gap-2.5 border-s-4 px-4 py-3 text-sm transition-colors",
                     active
-                      ? "border-l-primary bg-primary/10 font-medium text-foreground"
-                      : "border-l-transparent text-muted-foreground hover:bg-secondary/50 hover:text-foreground",
+                      ? "border-s-primary bg-primary/10 font-medium text-foreground"
+                      : "border-s-transparent text-muted-foreground hover:bg-secondary/50 hover:text-foreground",
                   )}
                 >
                   <Icon className="size-4" aria-hidden="true" />
-                  {label}
+                  {t(label)}
                 </Link>
               );
             })}
+            <LocaleToggle className="mx-4 my-3 self-start" />
             <button
               onClick={() => { signOut(); setMenuOpen(false); }}
-              className="border-l-4 border-l-transparent px-4 py-3 text-left text-sm text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
+              className="border-s-4 border-s-transparent px-4 py-3 text-start text-sm text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
             >
-              Sign out
+              {t("nav.signOut")}
             </button>
           </div>
         </nav>
@@ -280,6 +297,7 @@ function MobileBar() {
 }
 
 function Header() {
+  const { t } = useI18n();
   const navLink = "text-sm text-muted-foreground transition-colors hover:text-foreground";
   return (
     <header className="fixed inset-x-0 top-0 z-50 border-b border-border/60 bg-background/40 backdrop-blur-xl">
@@ -287,19 +305,20 @@ function Header() {
         <Logo />
         <nav className="flex items-center gap-4 sm:gap-6">
           <Link to="/company" className={cn(navLink, "hidden sm:inline")}>
-            Company
+            {t("nav.company")}
           </Link>
           <Link to="/blog" className={cn(navLink, "hidden sm:inline")}>
-            Blog
+            {t("nav.blog")}
           </Link>
           <Link to="/pricing" className={navLink}>
-            Pricing
+            {t("nav.pricing")}
           </Link>
           <Link to="/login" className={cn(navLink, "hidden sm:inline")}>
-            Log in
+            {t("nav.login")}
           </Link>
+          <LocaleToggle />
           <Button asChild size="sm">
-            <Link to="/signup">Sign up</Link>
+            <Link to="/signup">{t("nav.signup")}</Link>
           </Button>
         </nav>
       </div>

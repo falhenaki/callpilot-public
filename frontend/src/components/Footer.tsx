@@ -1,44 +1,47 @@
 import { Link } from "react-router-dom";
 import { Logomark } from "@/components/Logomark";
 import { Newsletter } from "@/components/Newsletter";
+import { useI18n } from "@/i18n";
+import type { StringKey } from "@/i18n";
 
-const COLS: { heading: string; links: { label: string; to: string; external?: boolean }[] }[] = [
+const COLS: { heading: StringKey; links: { label: StringKey; to: string; external?: boolean }[] }[] = [
   {
-    heading: "Product",
+    heading: "footer.col.product",
     links: [
-      { label: "How it works", to: "/#how" },
-      { label: "Pricing", to: "/pricing" },
-      { label: "Meet the callers", to: "/company#callers" },
-      { label: "Start a call", to: "/new" },
+      { label: "footer.link.how", to: "/#how" },
+      { label: "footer.link.pricing", to: "/pricing" },
+      { label: "footer.link.callers", to: "/company#callers" },
+      { label: "footer.link.start", to: "/new" },
     ],
   },
   {
-    heading: "Company",
+    heading: "footer.col.company",
     links: [
-      { label: "About", to: "/company" },
-      { label: "Blog", to: "/blog" },
-      { label: "Careers", to: "/careers" },
-      { label: "Contact", to: "mailto:hello@callpilot.ai", external: true },
+      { label: "footer.link.about", to: "/company" },
+      { label: "footer.link.blog", to: "/blog" },
+      { label: "footer.link.careers", to: "/careers" },
+      { label: "footer.link.contact", to: "mailto:hello@callpilot.ai", external: true },
     ],
   },
   {
-    heading: "Resources",
+    heading: "footer.col.resources",
     links: [
-      { label: "Blog", to: "/blog" },
-      { label: "Trust & Safety", to: "/blog/etiquette-of-an-ai-that-calls-people" },
-      { label: "Negotiation playbook", to: "/blog/get-a-better-price-over-the-phone" },
+      { label: "footer.link.blog", to: "/blog" },
+      { label: "footer.link.trust", to: "/blog/etiquette-of-an-ai-that-calls-people" },
+      { label: "footer.link.playbook", to: "/blog/get-a-better-price-over-the-phone" },
     ],
   },
   {
-    heading: "Legal",
+    heading: "footer.col.legal",
     links: [
-      { label: "Privacy", to: "/privacy" },
-      { label: "Terms", to: "/terms" },
+      { label: "footer.link.privacy", to: "/privacy" },
+      { label: "footer.link.terms", to: "/terms" },
     ],
   },
 ];
 
 export function Footer() {
+  const { t, fmt } = useI18n();
   return (
     <footer className="relative mt-28 border-t border-border/60 bg-background">
       <div className="mx-auto max-w-6xl px-5 py-16">
@@ -49,14 +52,11 @@ export function Footer() {
               <span className="flex size-8 items-center justify-center rounded-xl border border-primary/30 bg-primary/15 text-primary shadow-[var(--glow-soft)]">
                 <Logomark className="size-4.5" />
               </span>
-              <span className="font-display">CallPilot</span>
+              <span className="font-display">{t("app.brand")}</span>
             </Link>
-            <p className="mt-4 max-w-xs text-sm text-muted-foreground">
-              The AI that makes the calls you keep putting off. Hand off a quote, a booking, a price
-              to talk down — and just decide.
-            </p>
+            <p className="mt-4 max-w-xs text-sm text-muted-foreground">{t("footer.tagline")}</p>
             <div className="mt-6">
-              <p className="telemetry text-muted-foreground">Get the occasional dispatch</p>
+              <p className="telemetry text-muted-foreground">{t("footer.newsletter")}</p>
               <Newsletter className="mt-3 max-w-md" />
             </div>
           </div>
@@ -65,7 +65,7 @@ export function Footer() {
           <div className="grid grid-cols-2 gap-8 sm:grid-cols-4">
             {COLS.map((col) => (
               <div key={col.heading}>
-                <p className="telemetry text-muted-foreground">{col.heading}</p>
+                <p className="telemetry text-muted-foreground">{t(col.heading)}</p>
                 <ul className="mt-4 space-y-2.5">
                   {col.links.map((l) => (
                     <li key={l.label}>
@@ -74,14 +74,14 @@ export function Footer() {
                           href={l.to}
                           className="text-sm text-foreground/75 transition-colors hover:text-foreground"
                         >
-                          {l.label}
+                          {t(l.label)}
                         </a>
                       ) : (
                         <Link
                           to={l.to}
                           className="text-sm text-foreground/75 transition-colors hover:text-foreground"
                         >
-                          {l.label}
+                          {t(l.label)}
                         </Link>
                       )}
                     </li>
@@ -94,11 +94,9 @@ export function Footer() {
 
         <div className="mt-14 flex flex-col items-start justify-between gap-4 border-t border-border/60 pt-6 sm:flex-row sm:items-center">
           <p className="text-xs text-muted-foreground">
-            © {new Date().getFullYear()} CallPilot, Inc. All rights reserved.
+            {t("footer.copyright", { year: fmt.digits(new Date().getFullYear()) })}
           </p>
-          <p className="text-xs text-muted-foreground">
-            Built for the calls you’d rather not make.
-          </p>
+          <p className="text-xs text-muted-foreground">{t("footer.built")}</p>
         </div>
       </div>
     </footer>

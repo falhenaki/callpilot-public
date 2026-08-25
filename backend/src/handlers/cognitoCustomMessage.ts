@@ -3,6 +3,10 @@ import type { CustomMessageTriggerEvent, CustomMessageTriggerHandler } from "aws
 
 const ssm = new SSMClient({});
 
+// The signup email is bilingual: we do not know the visitor's UI language at
+// Cognito trigger time, so the message carries both readings side by side.
+const EMAIL_SUBJECT = "Confirm your email — CallPilot · تأكيد بريدك الإلكتروني";
+
 let resendApiKey: string | null = null;
 
 async function getResendApiKey(): Promise<string> {
@@ -31,20 +35,13 @@ async function sendViaResend(
           <span style="display:inline-block;width:24px;height:24px;background:#0e8a5f;border-radius:7px;vertical-align:middle;"></span>
           <span style="vertical-align:middle;margin-left:8px;font-size:18px;font-weight:700;color:#1c1a17;">CallPilot</span>
         </td></tr>
-        <tr><td style="padding:22px 32px 0;">
-          <h1 style="margin:0;font-size:20px;font-weight:700;color:#1c1a17;">Confirm your email</h1>
-          <p style="margin:10px 0 0;font-size:14px;line-height:1.55;color:#6f6c66;">Enter this code to verify your account and start handing off the calls you keep putting off.</p>
-        </td></tr>
-        <tr><td style="padding:20px 32px 0;">
-          <div style="background:#f7f6f2;border:1px solid #e6e2d9;border-radius:10px;padding:18px;text-align:center;">
-            <span style="font-size:30px;font-weight:700;letter-spacing:10px;color:#0e8a5f;font-family:Menlo,Consolas,monospace;">${code}</span>
-          </div>
-        </td></tr>
-        <tr><td style="padding:18px 32px 30px;">
-          <p style="margin:0;font-size:12px;line-height:1.5;color:#8d8a84;">If you didn't create a CallPilot account, you can safely ignore this email.</p>
-        </td></tr>
+        <tr><td style="padding:22px 32px 0;"><h1 style="margin:0;font-size:20px;font-weight:700;color:#1c1a17;">Confirm your email</h1><p style="margin:10px 0 0;font-size:14px;line-height:1.55;color:#6f6c66;">Enter this code to verify your account and start handing off the calls you keep putting off.</p></td></tr>
+        <tr><td dir="rtl" lang="ar" style="padding:14px 32px 0;text-align:right;"><h1 style="margin:0;font-size:20px;font-weight:700;color:#1c1a17;">تأكيد بريدك الإلكتروني</h1><p style="margin:10px 0 0;font-size:14px;line-height:1.55;color:#6f6c66;">أدخل هذا الرمز لتأكيد حسابك والبدء في تفويض المكالمات التي تؤجّلها.</p></td></tr>
+        <tr><td style="padding:20px 32px 0;"><div style="background:#f7f6f2;border:1px solid #e6e2d9;border-radius:10px;padding:18px;text-align:center;"><span style="font-size:30px;font-weight:700;letter-spacing:10px;color:#0e8a5f;font-family:Menlo,Consolas,monospace;">${code}</span></div></td></tr>
+        <tr><td style="padding:18px 32px 0;"><p style="margin:0;font-size:12px;line-height:1.5;color:#8d8a84;">If you didn't create a CallPilot account, you can safely ignore this email.</p></td></tr>
+        <tr><td dir="rtl" lang="ar" style="padding:8px 32px 30px;text-align:right;"><p style="margin:0;font-size:12px;line-height:1.5;color:#8d8a84;">إذا لم تنشئ حسابًا في CallPilot، فيمكنك تجاهل هذه الرسالة بأمان.</p></td></tr>
       </table>
-      <p style="text-align:center;margin:16px 0 0;font-size:11px;color:#a8a49c;">CallPilot — AI phone calls on your behalf</p>
+      <p style="text-align:center;margin:16px 0 0;font-size:11px;color:#a8a49c;">CallPilot — AI phone calls on your behalf · <span dir="rtl" lang="ar">مكالمات هاتفية بالذكاء الاصطناعي نيابة عنك</span></p>
     </div>
   `;
 
@@ -84,7 +81,7 @@ export const handler: CustomMessageTriggerHandler = async (
 
     if (email && code) {
       try {
-        await sendViaResend(email, "Confirm your email — CallPilot", code);
+        await sendViaResend(email, EMAIL_SUBJECT, code);
         console.log(`Email sent to ${email} via Resend`);
         // Return the event to indicate success; Cognito won't send a second email
         return event;
