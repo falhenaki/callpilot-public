@@ -4,14 +4,15 @@ import { getOrCreateAccount, maxBusinessesPerTask, secondsRemaining } from "./ac
 import { putCall, putTask } from "./ddb";
 import { isValidLanguage, resolveVoiceForLanguage } from "./elevenlabs";
 import { isEuRegulatedNumber } from "./compliance";
+import { UserFacingError } from "./errors";
 import { CALL_STYLE_TOGGLES, type Business, type Call, type CallStyleToggle, type Task } from "./types";
 
 const lambda = new LambdaClient({});
 const MIN_SECONDS = 60;
 
-export class QuotaError extends Error {}
+export class QuotaError extends UserFacingError {}
 /** A requested feature requires a higher plan (mapped to HTTP 402). */
-export class FeatureError extends Error {}
+export class FeatureError extends UserFacingError {}
 
 export interface CreateTaskInput {
   userId: string;

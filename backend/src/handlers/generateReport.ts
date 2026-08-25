@@ -1,5 +1,6 @@
 import { generateReport } from "../lib/claude";
 import { getCallsForTask, getTask, putReport, updateTask } from "../lib/ddb";
+import { userMessage } from "../lib/errors";
 
 interface GenerateReportEvent {
   taskId: string;
@@ -40,7 +41,7 @@ export async function handler(event: GenerateReportEvent): Promise<void> {
     console.error("generateReport failed", err);
     await updateTask(task.taskId, {
       status: "failed",
-      error: err instanceof Error ? err.message : "Report generation failed",
+      error: userMessage(err, "We couldn't write the report for this task. Please try again."),
     });
   }
 }
