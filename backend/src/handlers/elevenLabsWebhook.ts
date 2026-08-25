@@ -11,6 +11,7 @@ import {
 } from "../lib/ddb";
 import { verifyWebhookSignature } from "../lib/elevenlabs";
 import { json } from "../lib/http";
+import { getElevenLabsWebhookSecret } from "../lib/secrets";
 import { hasSpeech, mapTranscript, type RawTranscriptTurn } from "../lib/transcript";
 import { TERMINAL_CALL_STATUSES, type TranscriptTurn } from "../lib/types";
 
@@ -37,7 +38,7 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
     ? Buffer.from(event.body ?? "", "base64").toString("utf8")
     : (event.body ?? "");
 
-  const secret = process.env.ELEVENLABS_WEBHOOK_SECRET ?? "";
+  const secret = await getElevenLabsWebhookSecret();
   const signature = event.headers["elevenlabs-signature"];
   if (!verifyWebhookSignature(rawBody, signature, secret)) {
     console.warn("Webhook signature verification failed");

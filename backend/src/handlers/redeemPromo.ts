@@ -12,6 +12,7 @@ import {
   PromoExhaustedError,
   redeemPromoCode,
 } from "../lib/promos";
+import { getAdminPromoCode } from "../lib/secrets";
 
 interface PromoRequest {
   code?: string;
@@ -25,7 +26,7 @@ function safeEqual(a: string, b: string): boolean {
 
 /**
  * POST /billing/promo — redeem a code. Two kinds:
- * - the admin comp code (env ADMIN_PROMO_CODE, never returned to clients),
+ * - the admin comp code (SSM /callpilot/admin-promo-code, never returned to clients),
  *   which fully comps the account;
  * - trial promo codes (DDB items minted with scripts/create-promo.mjs), which
  *   grant a limited bundle of call minutes to accounts without a plan.
@@ -44,8 +45,17 @@ export async function handler(
     }
 
     const provided = body.code?.trim() ?? "";
-    const expected = process.env.ADMIN_PROMO_CODE ?? "";
     if (!provided) return badRequest("Enter a code");
+
+    // An unreadable comp code must not take the trial codes below down with
+    // it — this endpoint serves both. Logged loudly; the redemption just falls
+    // through to the DDB-backed path.
+    let expected = "";
+    try {
+      expected = await getAdminPromoCode();
+    } catch (err) {
+      console.error("ERROR: admin comp code unavailable", err);
+    }
 
     if (expected && safeEqual(provided, expected)) {
       await getOrCreateAccount(userId, email);

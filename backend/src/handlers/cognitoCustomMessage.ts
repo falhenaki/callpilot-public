@@ -1,22 +1,5 @@
-import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 import type { CustomMessageTriggerEvent, CustomMessageTriggerHandler } from "aws-lambda";
-
-const ssm = new SSMClient({});
-
-let resendApiKey: string | null = null;
-
-async function getResendApiKey(): Promise<string> {
-  if (resendApiKey) return resendApiKey;
-  const result = await ssm.send(
-    new GetParameterCommand({
-      Name: "/callpilot/resend-api-key",
-      WithDecryption: true,
-    }),
-  );
-  const value = result.Parameter?.Value ?? "";
-  resendApiKey = value;
-  return value;
-}
+import { getResendApiKey } from "../lib/secrets";
 
 async function sendViaResend(
   toEmail: string,

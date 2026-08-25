@@ -8,6 +8,7 @@ import {
   type Tier,
 } from "../lib/accounts";
 import { json } from "../lib/http";
+import { getStripeWebhookSecret } from "../lib/secrets";
 import { planForPriceId, stripe } from "../lib/stripe";
 
 /**
@@ -32,11 +33,11 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
     ? Buffer.from(event.body ?? "", "base64").toString("utf8")
     : (event.body ?? "");
   const signature = event.headers["stripe-signature"];
-  const secret = process.env.STRIPE_WEBHOOK_SECRET ?? "";
+  const secret = await getStripeWebhookSecret();
 
   let stripeEvent: Stripe.Event;
   try {
-    stripeEvent = stripe().webhooks.constructEvent(rawBody, signature ?? "", secret);
+    stripeEvent = (await stripe()).webhooks.constructEvent(rawBody, signature ?? "", secret);
   } catch (err) {
     console.warn("Stripe signature verification failed", err);
     return json(400, { error: "Invalid signature" });
@@ -56,7 +57,7 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
         let seconds = TIER_SECONDS.starter;
         let periodEnd: string | null = null;
         if (subId) {
-          const sub = await stripe().subscriptions.retrieve(subId);
+          const sub = await (await stripe()).subscriptions.retrieve(subId);
           const plan = planForPriceId(sub.items.data[0]?.price.id);
           if (plan) {
             tier = plan.tier;
