@@ -400,21 +400,34 @@ export class CallPilotStack extends cdk.Stack {
       topicName: "callpilot-budget-alerts",
       displayName: "CallPilot budget alerts",
     });
-    budgetTopic.addToResourcePolicy(
+    // Conditions are AWS's documented confused-deputy pair for this path
+    // (cost-management/latest/userguide/budgets-sns-policy.html).
+    const budgetTopicPolicy = budgetTopic.addToResourcePolicy(
       new cdk.aws_iam.PolicyStatement({
         sid: "AllowBudgetsPublish",
         principals: [new cdk.aws_iam.ServicePrincipal("budgets.amazonaws.com")],
         actions: ["sns:Publish"],
         resources: [budgetTopic.topicArn],
-        conditions: { StringEquals: { "aws:SourceAccount": this.account } },
+        conditions: {
+          StringEquals: { "aws:SourceAccount": this.account },
+          ArnLike: { "aws:SourceArn": `arn:aws:budgets::${this.account}:*` },
+        },
       }),
     );
 
     // Budgets publishes plain text; triage expects CloudWatch-alarm JSON. See
     // backend/src/handlers/budgetAlert.ts.
+    // A budget alert that exhausts Lambda's async retries would otherwise be
+    // dropped, which is the exact failure this path exists to prevent — park it
+    // in a DLQ instead and alarm on the queue (see allFns below). The same queue
+    // takes SNS-side delivery failures.
+    const budgetAlertDlq = new sqs.Queue(this, "BudgetAlertDlq", {
+      retentionPeriod: cdk.Duration.days(14),
+    });
     const budgetAlertFn = makeFn("BudgetAlertFn", "budgetAlert.ts", {
       memorySize: 256,
       timeout: cdk.Duration.seconds(30),
+      deadLetterQueue: budgetAlertDlq,
       environment: {
         OPS_ALERTS_TOPIC_ARN: opsAlertsTopicArn,
         OPS_PROJECT,
@@ -428,7 +441,9 @@ export class CallPilotStack extends cdk.Stack {
         resources: [opsAlertsTopicArn],
       }),
     );
-    budgetTopic.addSubscription(new snsSubs.LambdaSubscription(budgetAlertFn));
+    budgetTopic.addSubscription(
+      new snsSubs.LambdaSubscription(budgetAlertFn, { deadLetterQueue: budgetAlertDlq }),
+    );
 
     // Monthly cost tripwire. This is an ACCOUNT-wide budget (123456789012 is
     // shared with the rest of the fleet) and it only sees AWS spend — the
@@ -445,7 +460,7 @@ export class CallPilotStack extends cdk.Stack {
       },
       subscribers: [{ subscriptionType: "SNS", address: budgetTopic.topicArn }],
     }));
-    new budgets.CfnBudget(this, "MonthlyCostBudget", {
+    const budget = new budgets.CfnBudget(this, "MonthlyCostBudget", {
       budget: {
         budgetName: BUDGET_NAME,
         budgetType: "COST",
@@ -468,6 +483,13 @@ export class CallPilotStack extends cdk.Stack {
         },
       ],
     });
+    // AWS Budgets validates that it may publish to the topic at CREATE time,
+    // but the budget only references the topic ARN — CloudFormation sees no
+    // dependency on the separate TopicPolicy resource and is free to create the
+    // budget first, failing the deploy non-deterministically.
+    if (budgetTopicPolicy.policyDependable) {
+      budget.node.addDependency(budgetTopicPolicy.policyDependable);
+    }
 
     // Cost data lags hours behind reality, so the budget alone can't catch a
     // scripted abuser mid-run. Invocation rate on the public /intake endpoint
@@ -519,7 +541,7 @@ export class CallPilotStack extends cdk.Stack {
       { fn: mcpAuthFn, name: "McpAuthFn" },
       { fn: mcpFn, name: "McpFn" },
       // If the budget forwarder breaks, budget alerts vanish silently.
-      { fn: budgetAlertFn, name: "BudgetAlertFn" },
+      { fn: budgetAlertFn, name: "BudgetAlertFn", dlq: budgetAlertDlq },
     ];
     for (const { fn } of allFns) {
       // The budget forwarder is monitored like the rest but never reads or
