@@ -11,6 +11,9 @@ const { getTask, getCallsForTask, updateCall, updateTaskIfStatus, lambdaSend } =
 }));
 
 vi.mock("./ddb", () => ({ getTask, getCallsForTask, updateCall, updateTaskIfStatus }));
+// The Twilio auth token now comes from SSM at runtime, not the environment, so
+// stub the fetch rather than let the test reach for a real parameter.
+vi.mock("./secrets", () => ({ getTwilioAuthToken: async () => "tok" }));
 vi.mock("@aws-sdk/client-lambda", () => ({
   LambdaClient: class {
     send = lambdaSend;
@@ -38,7 +41,6 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.stubEnv("TWILIO_ACCOUNT_SID", "AC123");
-  vi.stubEnv("TWILIO_AUTH_TOKEN", "tok");
   vi.stubEnv("REPORT_FUNCTION_NAME", "report-fn");
   getTask.mockResolvedValue(TASK);
   updateTaskIfStatus.mockResolvedValue(true);
