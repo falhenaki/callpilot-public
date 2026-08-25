@@ -23,14 +23,36 @@ const HANDLERS_DIR = path.join(__dirname, "../../backend/src/handlers");
 const FRONTEND_DIST = path.join(__dirname, "../../frontend/dist");
 const LOCK_FILE = path.join(__dirname, "../../package-lock.json");
 
+// Real deploys set STRICT_ENV=1 (see .github/workflows/deploy.yml): a missing
+// secret must fail synth rather than bake an empty string into the Lambdas —
+// that deploys green and only surfaces later as runtime errors on live traffic
+// (broken billing / calls). Without the flag — plain `npm run synth` locally,
+// no .env — it stays a warning so local work isn't blocked.
+const STRICT_ENV = process.env.STRICT_ENV === "1";
+const missingEnv: string[] = [];
+
 function requireEnv(name: string): string {
   const value = process.env[name];
   if (!value) {
-    // Allow `cdk synth` without secrets; deploys should set them via .env.
-    console.warn(`⚠️  Missing env var ${name} — Lambdas will fail at runtime until it is set and redeployed.`);
+    if (STRICT_ENV) {
+      // Collected, not thrown here: one deploy should report every missing var,
+      // not send you round the loop one variable at a time.
+      missingEnv.push(name);
+    } else {
+      console.warn(`⚠️  Missing env var ${name} — Lambdas will fail at runtime until it is set and redeployed.`);
+    }
     return "";
   }
   return value;
+}
+
+function assertNoMissingEnv(): void {
+  if (missingEnv.length === 0) return;
+  throw new Error(
+    `Missing required env var(s): ${missingEnv.join(", ")}. ` +
+      "Refusing to deploy empty secrets (STRICT_ENV=1). In CI these come from the " +
+      "CALLPILOT_DOTENV secret — check it still carries every line of .env.example.",
+  );
 }
 
 export class CallPilotStack extends cdk.Stack {
@@ -46,7 +68,12 @@ export class CallPilotStack extends cdk.Stack {
       // an epoch-seconds expiry and DynamoDB reaps them. Distinct from the ISO
       // `expiresAt` on promo codes, which TTL ignores (it only reads numbers).
       timeToLiveAttribute: "ttl",
-      removalPolicy: cdk.RemovalPolicy.DESTROY, // dev/MVP — switch to RETAIN for prod
+      // Real customer data: every account, task, transcript, promo redemption
+      // and Stripe linkage. Survive stack deletes and replacing updates, refuse
+      // an API/console delete, and keep 35 days of point-in-time restore.
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      deletionProtection: true,
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
     });
     // List tasks by recency.
     table.addGlobalSecondaryIndex({
@@ -64,6 +91,15 @@ export class CallPilotStack extends cdk.Stack {
       indexName: "GSI3",
       partitionKey: { name: "GSI3PK", type: dynamodb.AttributeType.STRING },
       sortKey: { name: "GSI3SK", type: dynamodb.AttributeType.STRING },
+    });
+    // Sparse index over calls that are in flight right now (budget monitor).
+    // ddb.ts writes GSI4PK/GSI4SK only while a call's status is "calling" and
+    // removes them on the terminal update, so this index stays tiny and the
+    // every-minute sweep costs the same no matter how big the table gets.
+    table.addGlobalSecondaryIndex({
+      indexName: "GSI4",
+      partitionKey: { name: "GSI4PK", type: dynamodb.AttributeType.STRING },
+      sortKey: { name: "GSI4SK", type: dynamodb.AttributeType.STRING },
     });
 
     // ── Secrets / config (from .env; use Secrets Manager in production) ──
@@ -84,6 +120,7 @@ export class CallPilotStack extends cdk.Stack {
     const adminPromoCode = requireEnv("ADMIN_PROMO_CODE");
     const twilioAccountSid = requireEnv("TWILIO_ACCOUNT_SID");
     const twilioAuthToken = requireEnv("TWILIO_AUTH_TOKEN");
+    assertNoMissingEnv();
 
     const stripeEnv = {
       STRIPE_SECRET_KEY: stripeSecretKey,
@@ -132,7 +169,10 @@ export class CallPilotStack extends cdk.Stack {
         requireDigits: true,
       },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
-      removalPolicy: cdk.RemovalPolicy.DESTROY, // dev/MVP
+      // Deleting the pool deletes every login — keep it on stack delete and
+      // block an accidental API/console delete too.
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      deletionProtection: true,
     });
 
     const userPoolClient = userPool.addClient("WebClient", {
@@ -257,6 +297,8 @@ export class CallPilotStack extends cdk.Stack {
     });
 
     // Budget monitor — ends calls that exceed their time budget (runs every minute).
+    // It Queries the sparse GSI4 index; set SWEEP_SCAN_FALLBACK=true for one
+    // deploy to fall back to the old full-table Scan if live calls need catching.
     const sweepCallsFn = makeFn("SweepCallsFn", "sweepCalls.ts", {
       timeout: cdk.Duration.minutes(2),
       environment: {
@@ -264,6 +306,7 @@ export class CallPilotStack extends cdk.Stack {
         TWILIO_AUTH_TOKEN: twilioAuthToken,
         ELEVENLABS_API_KEY: elevenLabsApiKey,
         REPORT_FUNCTION_NAME: reportFn.functionName,
+        SWEEP_SCAN_FALLBACK: process.env.SWEEP_SCAN_FALLBACK ?? "false",
       },
     });
     const sweepDlq = new sqs.Queue(this, "SweepDlq", {

@@ -288,10 +288,18 @@ function Transcript({ call }: { call: Call }) {
 /** Live/in-progress call card (shown before the report exists). */
 function CallCard({ call }: { call: Call }) {
   const [cancelling, setCancelling] = useState(false);
+  const [cancelNote, setCancelNote] = useState<string | null>(null);
   const cancelCall = async () => {
     setCancelling(true);
+    setCancelNote(null);
     try {
-      await api.cancelCall(call.taskId, call.callId);
+      const res = await api.cancelCall(call.taskId, call.callId);
+      // A SIP-trunk call has no hangup API: it is still running, so say so
+      // instead of leaving the button in a "Hanging up…" state forever.
+      if (res.hangupUnsupported) {
+        setCancelNote(res.message ?? "This call can't be ended early.");
+        setCancelling(false);
+      }
     } catch {
       setCancelling(false);
     }
@@ -349,6 +357,8 @@ function CallCard({ call }: { call: Call }) {
           </button>
         </div>
       )}
+
+      {cancelNote && <p className="mt-2 text-xs text-muted-foreground">{cancelNote}</p>}
     </div>
   );
 }

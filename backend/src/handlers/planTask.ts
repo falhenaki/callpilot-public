@@ -3,6 +3,7 @@ import { launchTaskCalls } from "../lib/calls";
 import { planTask } from "../lib/claude";
 import { getCallsForTask, getTask, updateTask } from "../lib/ddb";
 import { languageLabel } from "../lib/elevenlabs";
+import { userMessage } from "../lib/errors";
 
 interface PlanTaskEvent {
   taskId: string;
@@ -45,10 +46,11 @@ export async function handler(event: PlanTaskEvent): Promise<void> {
     const planned = await getTask(task.taskId);
     if (planned) await launchTaskCalls(planned);
   } catch (err) {
+    // The raw error goes to CloudWatch; the task carries copy a user can read.
     console.error("planTask failed", err);
     await updateTask(task.taskId, {
       status: "failed",
-      error: err instanceof Error ? err.message : "Planning failed",
+      error: userMessage(err, "We couldn't plan this task. Please try again."),
     });
   }
 }
