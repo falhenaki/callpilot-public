@@ -56,7 +56,7 @@ EventBridge (every minute) ──► runSchedules (fires due schedules ──►
 - **Stripe** handles subscriptions (Checkout + Customer Portal); the webhook keeps the local `tier`/`secondsQuota` in sync and resets `secondsUsed` on each new billing period.
 - **ElevenLabs Agents Platform** handles the realtime voice loop (STT → LLM → TTS) over one of two telephony paths — its native **Twilio** integration, or a **SIP trunk** for calls that must navigate a phone menu (see [Telephony](#telephony-twilio-vs-sip-trunk)). No long-lived websocket compute, so everything stays serverless.
 - **MCP**: the same backend is exposed as a remote Model Context Protocol server at `POST /mcp` (stateless Streamable HTTP), with OAuth discovery + dynamic client registration so any MCP client can connect. See [`docs/mcp/REQUIREMENTS.md`](docs/mcp/REQUIREMENTS.md).
-- **AWS**: Lambda (Node 20, arm64), DynamoDB (single table + 3 GSIs), API Gateway HTTP API, Cognito, EventBridge, SQS (DLQs for the scheduled Lambdas), S3 + CloudFront, CloudWatch alarms — all in CDK (TypeScript).
+- **AWS**: Lambda (Node 20, arm64), DynamoDB (single table + 4 GSIs), API Gateway HTTP API, Cognito, EventBridge, SQS (DLQs for the scheduled Lambdas), S3 + CloudFront, CloudWatch alarms — all in CDK (TypeScript).
 
 ## Prerequisites
 
@@ -143,13 +143,13 @@ npm run dev
 |---|---|---|---|
 | Account | `USER#<sub>` | `ACCOUNT` | `GSI2` (`STRIPE#<customerId>`) — Stripe webhook lookup |
 | Task | `TASK#<taskId>` | `META` | `GSI1` (`USER#<sub>`, `createdAt`) — list a user's tasks |
-| Call | `TASK#<taskId>` | `CALL#<callId>` | `GSI2` (`CONV#<conversationId>`) — ElevenLabs webhook lookup |
+| Call | `TASK#<taskId>` | `CALL#<callId>` | `GSI2` (`CONV#<conversationId>`) — ElevenLabs webhook lookup; `GSI4` (`CALL_ACTIVE`, `startedAt`) — sparse, in-flight calls only, for the budget sweep |
 | Report | `TASK#<taskId>` | `REPORT` | — |
 | Schedule | `USER#<sub>` | `SCHED#<scheduleId>` | `GSI3` (`SCHED_DUE`, `nextRunAt`) — due schedules for the tick |
 | Promo code | `PROMO#<CODE>` | `META` | — |
 | Promo redemption | `PROMO#<CODE>` | `USER#<sub>` | — |
 
-Three GSIs: **GSI1** lists a user's tasks by recency, **GSI2** does both webhook lookups (Stripe customer → account, ElevenLabs conversation → call), **GSI3** finds active schedules whose next run is due.
+Four GSIs: **GSI1** lists a user's tasks by recency, **GSI2** does both webhook lookups (Stripe customer → account, ElevenLabs conversation → call), **GSI3** finds active schedules whose next run is due, and **GSI4** is sparse — a call is written into it only while it is in flight and removed the moment it ends, so the every-minute budget sweep queries a handful of rows instead of scanning the table.
 
 Task lifecycle: `planning → calling → generating_report → completed` (or `failed`). Call lifecycle: `pending → calling → completed | failed` — there is no separate `canceled` status, so a call you hang up via `cancelCall` (or one the sweeper kills for exceeding its budget) ends as `failed`, or as `completed` if reconciliation finds it had already produced a conversation.
 

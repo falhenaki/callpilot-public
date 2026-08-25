@@ -11,6 +11,8 @@ import {
 import type { Call, Report, Schedule, Task, TaskStatus } from "./types";
 
 const TABLE_NAME = process.env.TABLE_NAME ?? "";
+/** Temporary escape hatch: sweep in-flight calls with the old full-table Scan. */
+const SWEEP_SCAN_FALLBACK = process.env.SWEEP_SCAN_FALLBACK === "true";
 
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
   marshallOptions: { removeUndefinedValues: true },
@@ -20,11 +22,11 @@ type Item = Record<string, unknown>;
 
 /** Strip table key attributes before returning items to callers. */
 function clean<T>(item: Item): T {
-  const { PK, SK, GSI1PK, GSI1SK, GSI2PK, GSI3PK, GSI3SK, type, ...rest } = item;
+  const { PK, SK, GSI1PK, GSI1SK, GSI2PK, GSI3PK, GSI3SK, GSI4PK, GSI4SK, type, ...rest } = item;
   return rest as T;
 }
 
-function buildUpdate(attrs: Item) {
+function buildUpdate(attrs: Item, remove: string[] = []) {
   const names: Record<string, string> = {};
   const values: Record<string, unknown> = {};
   const sets: string[] = [];
@@ -34,8 +36,17 @@ function buildUpdate(attrs: Item) {
     values[`:${key}`] = value;
     sets.push(`#${key} = :${key}`);
   }
+  const removes: string[] = [];
+  for (const key of remove) {
+    if (key in attrs && attrs[key] !== undefined) continue; // SET wins over REMOVE
+    names[`#${key}`] = key;
+    removes.push(`#${key}`);
+  }
+  const clauses: string[] = [];
+  if (sets.length) clauses.push(`SET ${sets.join(", ")}`);
+  if (removes.length) clauses.push(`REMOVE ${removes.join(", ")}`);
   return {
-    UpdateExpression: `SET ${sets.join(", ")}`,
+    UpdateExpression: clauses.join(" "),
     ExpressionAttributeNames: names,
     ExpressionAttributeValues: values,
   };
@@ -121,6 +132,19 @@ export async function listTasksForUser(userId: string): Promise<Task[]> {
 
 // ── Calls ────────────────────────────────────────────────────────────────
 
+/**
+ * GSI4 is a *sparse* index holding only the calls that are currently in flight,
+ * so the budget monitor can Query for them instead of scanning the whole table.
+ * The attributes are written while a call is "calling" and removed the moment it
+ * leaves that state — see `activeCallKeys` / `updateCall`.
+ */
+const CALL_ACTIVE_PK = "CALL_ACTIVE";
+const ACTIVE_CALL_KEYS = ["GSI4PK", "GSI4SK"];
+
+function activeCallKeys(startedAt: string): Item {
+  return { GSI4PK: CALL_ACTIVE_PK, GSI4SK: startedAt };
+}
+
 export async function putCall(call: Call): Promise<void> {
   await doc.send(
     new PutCommand({
@@ -129,6 +153,7 @@ export async function putCall(call: Call): Promise<void> {
         PK: `TASK#${call.taskId}`,
         SK: `CALL#${call.callId}`,
         type: "call",
+        ...(call.status === "calling" ? activeCallKeys(call.startedAt ?? call.createdAt) : {}),
         ...call,
       },
     }),
@@ -140,14 +165,21 @@ export async function updateCall(
   callId: string,
   attrs: Partial<Call> & { conversationId?: string },
 ): Promise<void> {
+  const now = new Date().toISOString();
   const extra: Item = {};
+  const remove: string[] = [];
   // Index calls by ElevenLabs conversation id so the webhook can find them.
   if (attrs.conversationId) extra.GSI2PK = `CONV#${attrs.conversationId}`;
+  // Join / leave the sparse in-flight index as the call's status changes, so it
+  // only ever holds live calls. `undefined` status = a non-status update, leave
+  // the current membership alone.
+  if (attrs.status === "calling") Object.assign(extra, activeCallKeys(attrs.startedAt ?? now));
+  else if (attrs.status) remove.push(...ACTIVE_CALL_KEYS);
   await doc.send(
     new UpdateCommand({
       TableName: TABLE_NAME,
       Key: { PK: `TASK#${taskId}`, SK: `CALL#${callId}` },
-      ...buildUpdate({ ...attrs, ...extra, updatedAt: new Date().toISOString() }),
+      ...buildUpdate({ ...attrs, ...extra, updatedAt: now }, remove),
     }),
   );
 }
@@ -163,8 +195,38 @@ export async function getCallsForTask(taskId: string): Promise<Call[]> {
   return (res.Items ?? []).map((i) => clean<Call>(i));
 }
 
-/** Scan for all calls currently in the "calling" state (budget monitor). */
+/**
+ * Every call currently in the "calling" state (budget monitor).
+ *
+ * Reads the sparse GSI4 index, whose size tracks the number of live calls rather
+ * than the size of the table, so this stays cheap and fast as history piles up.
+ */
 export async function listCallingCalls(): Promise<Call[]> {
+  if (SWEEP_SCAN_FALLBACK) return scanCallingCalls();
+  const items: Item[] = [];
+  let ExclusiveStartKey: Record<string, unknown> | undefined;
+  do {
+    const res = await doc.send(
+      new QueryCommand({
+        TableName: TABLE_NAME,
+        IndexName: "GSI4",
+        KeyConditionExpression: "GSI4PK = :pk",
+        ExpressionAttributeValues: { ":pk": CALL_ACTIVE_PK },
+        ExclusiveStartKey,
+      }),
+    );
+    items.push(...(res.Items ?? []));
+    ExclusiveStartKey = res.LastEvaluatedKey;
+  } while (ExclusiveStartKey);
+  return items.map((i) => clean<Call>(i));
+}
+
+/**
+ * Pre-GSI4 full-table scan, kept behind SWEEP_SCAN_FALLBACK as a one-deploy
+ * safety net: calls already in flight when GSI4 shipped carry no GSI4 keys and
+ * are invisible to the Query. Safe to delete once a deploy has settled.
+ */
+async function scanCallingCalls(): Promise<Call[]> {
   const items: Item[] = [];
   let ExclusiveStartKey: Record<string, unknown> | undefined;
   do {
