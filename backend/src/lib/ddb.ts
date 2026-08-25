@@ -291,3 +291,52 @@ export async function getReport(taskId: string): Promise<Report | null> {
   );
   return res.Item ? clean<Report>(res.Item) : null;
 }
+
+// ── Webhook idempotency ──────────────────────────────────────────────────
+
+/** How long processed-event markers stick around before TTL reaps them. */
+const EVENT_MARKER_TTL_DAYS = 30;
+
+/**
+ * Claim a Stripe event id exactly once. Returns true if this caller won the
+ * claim (so it should process the event); false if a previous delivery already
+ * claimed it. Stripe delivers at least once and retries on 5xx, so without this
+ * a redelivery would re-run the handler and re-grant call minutes.
+ *
+ * Markers carry a TTL so the table doesn't grow unbounded.
+ */
+export async function claimStripeEvent(eventId: string): Promise<boolean> {
+  try {
+    await doc.send(
+      new PutCommand({
+        TableName: TABLE_NAME,
+        Item: {
+          PK: `STRIPE_EVENT#${eventId}`,
+          SK: "META",
+          type: "stripeEvent",
+          claimedAt: new Date().toISOString(),
+          ttl: Math.floor(Date.now() / 1000) + EVENT_MARKER_TTL_DAYS * 24 * 60 * 60,
+        },
+        ConditionExpression: "attribute_not_exists(PK)",
+      }),
+    );
+    return true;
+  } catch (err) {
+    if (err instanceof Error && err.name === "ConditionalCheckFailedException") return false;
+    throw err;
+  }
+}
+
+/**
+ * Drop a claim so Stripe's retry of the same event can be processed again.
+ * Called when handling failed — the marker should only outlive a delivery that
+ * actually succeeded.
+ */
+export async function releaseStripeEvent(eventId: string): Promise<void> {
+  await doc.send(
+    new DeleteCommand({
+      TableName: TABLE_NAME,
+      Key: { PK: `STRIPE_EVENT#${eventId}`, SK: "META" },
+    }),
+  );
+}

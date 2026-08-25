@@ -7,6 +7,7 @@ import {
   TIER_SECONDS,
   type Tier,
 } from "../lib/accounts";
+import { claimStripeEvent, releaseStripeEvent } from "../lib/ddb";
 import { json } from "../lib/http";
 import { planForPriceId, stripe } from "../lib/stripe";
 
@@ -40,6 +41,14 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
   } catch (err) {
     console.warn("Stripe signature verification failed", err);
     return json(400, { error: "Invalid signature" });
+  }
+
+  // Stripe delivers at least once and retries whenever we answer 5xx, so the
+  // same event can arrive more than once. Several handlers below reset usage —
+  // replaying one would hand the account another free bundle of call minutes.
+  if (!(await claimStripeEvent(stripeEvent.id))) {
+    console.info(`Skipping duplicate delivery of ${stripeEvent.type} (${stripeEvent.id})`);
+    return json(200, { received: true, duplicate: true });
   }
 
   try {
@@ -140,9 +149,14 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
         break;
     }
   } catch (err) {
-    // Log but return 200 so Stripe doesn't hammer retries on transient issues
-    // we've already partially handled; surface real failures in logs.
+    // Genuinely retryable failure: drop the claim so Stripe's redelivery is
+    // processed rather than skipped as a duplicate, then ask for the retry.
     console.error(`Error handling ${stripeEvent.type}`, err);
+    try {
+      await releaseStripeEvent(stripeEvent.id);
+    } catch (releaseErr) {
+      console.error(`Failed to release claim on ${stripeEvent.id}`, releaseErr);
+    }
     return json(500, { error: "Handler error" });
   }
 
