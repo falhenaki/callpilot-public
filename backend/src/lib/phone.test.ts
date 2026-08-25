@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { defaultCountry, isE164, normalizePhone } from "./phone.ts";
+import { defaultCountry, isE164, normalizePhone, type PhoneContext } from "./phone.ts";
 
 /** What createTask/createSchedule actually do: normalize, then E.164-validate. */
-function accept(raw: string, ctx?: Parameters<typeof defaultCountry>[0]): string | null {
+function accept(raw: string, ctx?: PhoneContext): string | null {
   const normalized = normalizePhone(raw, defaultCountry(ctx));
   return isE164(normalized) ? normalized : null;
 }
@@ -30,11 +30,7 @@ describe("normalizePhone", () => {
 
   it("reads a local number against the account's own callback number", () => {
     assert.equal(accept("0551234567", { callbackNumber: "+966501112222" }), "+966551234567");
-    // The account wins over the language — an Arabic call from a UK account.
-    assert.equal(
-      accept("07911123456", { language: "ar", callbackNumber: "+442079460018" }),
-      "+447911123456",
-    );
+    assert.equal(accept("07911123456", { callbackNumber: "+442079460018" }), "+447911123456");
   });
 
   it("never turns a Saudi local number into a US number", () => {
@@ -42,12 +38,29 @@ describe("normalizePhone", () => {
     assert.equal(normalizePhone("0551234567"), "0551234567");
     assert.equal(accept("0551234567"), null);
     assert.equal(accept("0551234567", { language: "en" }), null);
+    assert.equal(accept("0551234567", { callbackNumber: "+12025550117" }), null);
     assert.notEqual(accept("0551234567", { language: "ar" }), "+10551234567");
   });
 
-  it("accepts the 00 international access prefix", () => {
+  it("only strips a leading 0 where it is a trunk prefix", () => {
+    // Italy keeps the 0 (+39 06 …), so stripping it would dial a mobile.
+    assert.equal(accept("0612345678", { callbackNumber: "+393331234567" }), null);
+    // Qatar has no trunk prefix at all.
+    assert.equal(accept("055123456", { callbackNumber: "+97455123456" }), null);
+  });
+
+  it("requires a plausible national-number length before adding a country code", () => {
+    assert.equal(accept("0123456", { language: "ar" }), null); // too short for +966
+    assert.equal(accept("05512345678901", { language: "ar" }), null); // too long
+    assert.equal(accept("0551234567", { language: "ar" }), "+966551234567"); // just right
+  });
+
+  it("accepts the 00 international access prefix, but only over a real number", () => {
     assert.equal(accept("00966551234567"), "+966551234567");
     assert.equal(accept("00 966 55 123 4567", { language: "ar" }), "+966551234567");
+    assert.equal(accept("001234567"), null); // not a NANP national number
+    assert.equal(accept("0099912345678"), null); // 999 is not an assigned country code
+    assert.equal(accept("0096655"), null); // too short for Saudi Arabia
   });
 
   it("rejects numbers that carry no usable country code", () => {
@@ -72,10 +85,21 @@ describe("defaultCountry", () => {
     assert.equal(defaultCountry({ language: "ar-SA" }), "966");
   });
 
-  it("prefers the account callback number's country", () => {
-    assert.equal(defaultCountry({ language: "ar", callbackNumber: "+12025550117" }), "1");
+  it("uses the account callback number when the language says nothing", () => {
     assert.equal(defaultCountry({ language: "en", callbackNumber: "+966551234567" }), "966");
     assert.equal(defaultCountry({ language: "en", callbackNumber: "+442079460018" }), "44");
+    assert.equal(defaultCountry({ callbackNumber: "+12025550117" }), "1");
+  });
+
+  it("lets an explicitly chosen language outrank the account's country", () => {
+    // The callback is where the user is; the language is who they're calling.
+    assert.equal(defaultCountry({ language: "ar", callbackNumber: "+12025550117" }), "966");
     assert.equal(defaultCountry({ language: "ar", callbackNumber: "not a number" }), "966");
+  });
+
+  it("ignores a callback number that isn't a placeable E.164 number", () => {
+    assert.equal(defaultCountry({ callbackNumber: "+99912345678" }), "1"); // no such country
+    assert.equal(defaultCountry({ callbackNumber: "+9665512" }), "1"); // too short for +966
+    assert.equal(defaultCountry({ callbackNumber: "2025550117" }), "1"); // not E.164
   });
 });

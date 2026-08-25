@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
   canSchedule,
+  getAccount,
   getOrCreateAccount,
   secondsRemaining,
   updateProfile,
@@ -183,9 +184,14 @@ export function buildMcpServer(identity: AuthIdentity): McpServer {
         name: b.name,
         phoneNumber: b.phone_number,
       }));
-      // A number written without a country code is read against the call
-      // language (Arabic → Saudi), not assumed to be North American.
-      const phoneCtx: PhoneContext = { language: args.language };
+      // A number written without a country code is placed against the call
+      // language (Arabic → Saudi) and the account's own callback number — the
+      // same context create_schedule uses, so both paths accept the same input.
+      const account = await getAccount(userId);
+      const phoneCtx: PhoneContext = {
+        language: args.language,
+        callbackNumber: account?.callbackNumber,
+      };
       const error = validateTaskInput({ description: args.description, businesses }, phoneCtx);
       if (error) return errText(error);
       const voiceError = voiceInputError(args.voice_id, args.language);

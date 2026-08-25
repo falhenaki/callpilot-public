@@ -2,6 +2,7 @@ import type {
   APIGatewayProxyEventV2WithJWTAuthorizer,
   APIGatewayProxyResultV2,
 } from "aws-lambda";
+import { getAccount } from "../lib/accounts";
 import { getIdentity, UnauthorizedError } from "../lib/auth";
 import { badRequest, json, parseBody, paymentRequired, serverError, unauthorized } from "../lib/http";
 import { defaultCountry, isE164, normalizePhone, type PhoneContext } from "../lib/phone";
@@ -40,10 +41,16 @@ export async function handler(
       return badRequest("Invalid JSON body");
     }
 
-    // The call language tells us which country a number written without a
-    // country code belongs to (Arabic calls are Saudi), so it has to reach the
-    // normalizer — and the same context has to be used for the stored copy.
-    const phoneCtx: PhoneContext = { language: body.language };
+    // A number written without a country code is placed against the call
+    // language (Arabic calls are Saudi) and the account's own callback number,
+    // so both have to reach the normalizer — and the same context has to be
+    // used for the stored copy. Read-only: createAndPlanTask creates the
+    // account if it doesn't exist yet.
+    const account = await getAccount(identity.userId);
+    const phoneCtx: PhoneContext = {
+      language: body.language,
+      callbackNumber: account?.callbackNumber,
+    };
     const error = validateTaskInput(body, phoneCtx);
     if (error) return badRequest(error);
 

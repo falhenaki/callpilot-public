@@ -101,7 +101,13 @@ const INTAKE_SCHEMA = {
                 additionalProperties: false,
                 properties: {
                   name: { type: "string" },
-                  phoneNumber: { type: "string", description: "E.164 format, e.g. +14155551234" },
+                  phoneNumber: {
+                    type: "string",
+                    description:
+                      "E.164 format, e.g. +14155551234 or +966551234567 — always include " +
+                      "the country code, and never assume +1 for a number the user gave " +
+                      "in a local format",
+                  },
                 },
                 required: ["name", "phoneNumber"],
               },
