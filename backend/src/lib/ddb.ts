@@ -354,8 +354,13 @@ export async function claimStripeEvent(eventId: string): Promise<StripeEventClai
   } catch (err) {
     if (!(err instanceof Error) || err.name !== "ConditionalCheckFailedException") throw err;
   }
-  // Someone else holds the marker — read it to see whether they finished.
-  const res = await doc.send(new GetCommand({ TableName: TABLE_NAME, Key: eventKey(eventId) }));
+  // Someone else holds the marker — read it to see whether they finished. The
+  // read must be strongly consistent: an eventually-consistent one can miss a
+  // just-written completedAt and report a finished event as still in flight,
+  // costing a pointless Stripe retry.
+  const res = await doc.send(
+    new GetCommand({ TableName: TABLE_NAME, Key: eventKey(eventId), ConsistentRead: true }),
+  );
   return res.Item?.completedAt ? { outcome: "completed" } : { outcome: "in_flight" };
 }
 

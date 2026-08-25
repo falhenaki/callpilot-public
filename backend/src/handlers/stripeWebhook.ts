@@ -102,8 +102,7 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
           tier,
           secondsQuota: seconds,
           comped: false,
-          resetUsage: true,
-          resetUsageKey: stripeEvent.id,
+          resetUsageFor: stripeEvent.id,
           stripeCustomerId: customerId,
           stripeSubscriptionId: subId ?? null,
           currentPeriodEnd: periodEnd,
@@ -125,8 +124,7 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
         await setSubscription(account.userId, {
           tier: account.tier,
           secondsQuota: TIER_SECONDS[account.tier], // full bundle now they're paying
-          resetUsage: true,
-          resetUsageKey: stripeEvent.id,
+          resetUsageFor: stripeEvent.id,
           currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000).toISOString() : undefined,
         });
         break;
@@ -190,7 +188,10 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
     }
   } catch (err) {
     // Handling succeeded; only the bookkeeping failed. Ack anyway — a 500 would
-    // buy a redundant retry of work that already landed.
+    // buy a redundant retry of work that already landed. Without the durable
+    // marker the lease just ages out, so a delivery parked on `in_flight` may
+    // re-run this event; that is wasted work, not a double grant, because the
+    // grants are keyed per event and every other case sets absolute state.
     console.error(`Failed to record ${stripeEvent.id} as handled`, err);
   }
 

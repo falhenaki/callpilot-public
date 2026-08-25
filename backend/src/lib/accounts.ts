@@ -32,11 +32,6 @@ export interface Account {
   stripeCustomerId?: string;
   stripeSubscriptionId?: string;
   currentPeriodEnd?: string;
-  /**
-   * Id of the billing event whose grant last zeroed `secondsUsed`. Guards the
-   * reset against a Stripe redelivery replaying it — see `resetUsageKey`.
-   */
-  lastUsageResetEvent?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -79,7 +74,7 @@ function accountKey(userId: string) {
 }
 
 function clean(item: Record<string, unknown>): Account {
-  const { PK, SK, GSI2PK, type, ...rest } = item;
+  const { PK, SK, GSI2PK, type, usageResetEvents, ...rest } = item;
   return rest as unknown as Account;
 }
 
@@ -173,9 +168,11 @@ export async function findAccountByStripeCustomer(customerId: string): Promise<A
 /**
  * Apply a subscription change (from Stripe) or a promo comp.
  *
- * Returns false when `resetUsageKey` shows this exact grant was already
- * applied, in which case nothing is written — the whole update is skipped,
- * which is safe because a replay carries identical tier/quota/period values.
+ * Returns false when `resetUsageFor` names a grant this account has already
+ * applied, in which case *nothing* is written. Skipping the whole update (not
+ * just the reset) is deliberate: a replay carries the same tier/quota/period
+ * values it originally did, so re-applying them would only risk clobbering a
+ * newer event's values with stale ones.
  */
 export async function setSubscription(
   userId: string,
@@ -183,14 +180,13 @@ export async function setSubscription(
     tier: Tier;
     secondsQuota: number;
     comped?: boolean;
-    resetUsage?: boolean;
     /**
-     * Identifies the grant doing the reset (the Stripe event id). Makes
-     * zeroing `secondsUsed` idempotent: applying the same key twice is a
-     * no-op, so a redelivery can't hand out a second bundle of call minutes
-     * even if it lands after the first attempt already reset usage.
+     * Zero `secondsUsed`, keyed by the grant doing it (the Stripe event id, or
+     * `PROMO#<code>`). The key — not a bare boolean — is the whole point: it
+     * makes the reset idempotent per grant, so a Stripe redelivery can't hand
+     * out a second bundle of call minutes. Omit to leave usage untouched.
      */
-    resetUsageKey?: string;
+    resetUsageFor?: string;
     stripeCustomerId?: string;
     stripeSubscriptionId?: string | null;
     currentPeriodEnd?: string | null;
@@ -204,14 +200,19 @@ export async function setSubscription(
     ":now": new Date().toISOString(),
   };
   const sets = ["#tier = :tier", "secondsQuota = :quota", "#type = :type", "updatedAt = :now"];
+  const adds: string[] = [];
 
-  if (attrs.resetUsage) {
+  if (attrs.resetUsageFor) {
     values[":zero"] = 0;
     sets.push("secondsUsed = :zero");
-    if (attrs.resetUsageKey) {
-      values[":resetKey"] = attrs.resetUsageKey;
-      sets.push("lastUsageResetEvent = :resetKey");
-    }
+    // Remember every grant applied, not just the most recent one: two grants
+    // can land seconds apart (checkout.session.completed then invoice.paid),
+    // and a retry of the older one must still be recognised as already applied.
+    // ~35 bytes per grant, one grant per billing period — centuries away from
+    // the 400KB item limit.
+    values[":grant"] = attrs.resetUsageFor;
+    values[":grantSet"] = new Set([attrs.resetUsageFor]);
+    adds.push("usageResetEvents :grantSet");
   }
   if (attrs.comped !== undefined) {
     values[":comped"] = attrs.comped;
@@ -231,18 +232,18 @@ export async function setSubscription(
     sets.push("currentPeriodEnd = :cpe");
   }
 
-  // Only apply the grant if this key hasn't already been applied.
-  const guard =
-    attrs.resetUsage && attrs.resetUsageKey
-      ? "attribute_not_exists(lastUsageResetEvent) OR lastUsageResetEvent <> :resetKey"
-      : undefined;
+  // Apply the grant only if this account hasn't already recorded it.
+  const guard = attrs.resetUsageFor
+    ? "attribute_not_exists(usageResetEvents) OR NOT contains(usageResetEvents, :grant)"
+    : undefined;
 
   try {
     await doc.send(
       new UpdateCommand({
         TableName: TABLE_NAME,
         Key: accountKey(userId),
-        UpdateExpression: `SET ${sets.join(", ")}`,
+        UpdateExpression:
+          `SET ${sets.join(", ")}` + (adds.length ? ` ADD ${adds.join(", ")}` : ""),
         ExpressionAttributeNames: names,
         ExpressionAttributeValues: values,
         ...(guard ? { ConditionExpression: guard } : {}),
@@ -251,7 +252,7 @@ export async function setSubscription(
     return true;
   } catch (err) {
     if (err instanceof Error && err.name === "ConditionalCheckFailedException") {
-      console.info(`Grant ${attrs.resetUsageKey} already applied to ${userId} — skipping`);
+      console.info(`Grant ${attrs.resetUsageFor} already applied to ${userId} — skipping`);
       return false;
     }
     throw err;
