@@ -89,8 +89,8 @@ All tools operate as the authenticated user and reuse the shared backend lib —
   `clientId: null` (DCR-minted ids are unbounded; pool membership is the trust
   boundary).
 - **NFR4** ⏳ `POST /oauth/register` throttled to 1 rps / burst 5.
-- **NFR5** ⏳ CI gates stay green: `npm run typecheck`, `npm run build`,
-  `npm run synth`.
+- **NFR5** ⏳ CI gates stay green: `npm run typecheck`, `npm test`,
+  `npm run build`, `npm run synth`.
 - **NFR6** ⏳ New Lambdas are registered in OpsMonitoring (`logErrorPattern:
   false` until their log groups exist, then enabled).
 - **NFR7** — Accepted residual risks, documented not fixed in v1:

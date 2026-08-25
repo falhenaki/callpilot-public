@@ -168,6 +168,17 @@ Open the `WebUrl` output — that's your app. Sign up, redeem the admin promo co
 npm run dev
 ```
 
+## Tests
+
+```sh
+npm run typecheck   # all three workspaces
+npm test            # vitest, from the repo root
+```
+
+Both are CI gates: the deploy workflow runs `npm run typecheck` and then `npm test`, and a failure in either stops the deploy before any AWS credentials are assumed.
+
+`npm test` is a **unit** suite (vitest, `backend/src/**/*.test.ts`) over the pure helpers where a mistake costs money or dials the wrong number — phone normalization and task validation, billable seconds and quota maths, plan gating, the ElevenLabs webhook signature check, voice/language resolution, telephony-provider routing, EU AI-Act disclosure detection, and cron parsing. Nothing in it touches AWS, Stripe or ElevenLabs, so it needs no credentials and no network; keep it that way. Placing a real call is still a manual step (`scripts/*.mjs`).
+
 ## Data model (DynamoDB single table)
 
 | Entity | PK | SK | Indexes |
