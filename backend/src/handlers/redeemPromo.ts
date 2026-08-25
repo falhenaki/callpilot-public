@@ -48,12 +48,16 @@ export async function handler(
     if (!provided) return badRequest("Enter a code");
 
     // An unreadable comp code must not take the trial codes below down with
-    // it — this endpoint serves both. Logged loudly; the redemption just falls
-    // through to the DDB-backed path.
+    // it — this endpoint serves both — so the redemption falls through to the
+    // DDB-backed path. But we can no longer tell whether `provided` IS the
+    // comp code, so a miss down there must not be reported as "invalid": the
+    // flag turns that into a 503 instead.
     let expected = "";
+    let compCodeUnavailable = false;
     try {
       expected = await getAdminPromoCode();
     } catch (err) {
+      compCodeUnavailable = true;
       console.error("ERROR: admin comp code unavailable", err);
     }
 
@@ -70,7 +74,12 @@ export async function handler(
 
     // Not the admin code — try the DDB-backed trial codes.
     const promo = await getPromoCode(provided);
-    if (!promo) return json(403, { error: "That code isn't valid." });
+    if (!promo) {
+      if (compCodeUnavailable) {
+        return json(503, { error: "Couldn't check that code right now. Please try again shortly." });
+      }
+      return json(403, { error: "That code isn't valid." });
+    }
     if (promo.expiresAt && new Date(promo.expiresAt).getTime() < Date.now()) {
       return json(403, { error: "That code has expired." });
     }
