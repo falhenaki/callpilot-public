@@ -1,6 +1,6 @@
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { getCallsForTask, getTask, updateCall, updateTaskIfStatus } from "./ddb";
-import { hangupTwilioCall } from "./elevenlabs";
+import { endLiveCall, HangupUnsupportedError } from "./elevenlabs";
 import { TaskForbiddenError, TaskNotFoundError } from "./taskRead";
 import { TERMINAL_CALL_STATUSES } from "./types";
 
@@ -11,7 +11,19 @@ export class CallNotFoundError extends Error {}
 export interface CancelResult {
   ok: true;
   alreadyEnded?: true;
+  /**
+   * The call is still live: its provider offers no hangup API, so nothing was
+   * cancelled and the call keeps its `calling` status. `message` explains why.
+   */
+  hangupUnsupported?: true;
+  /** Human-readable outcome, set when it is not simply "cancelled". */
+  message?: string;
 }
+
+/** Shown to the user (and the MCP client) when a SIP-trunk call cannot be ended. */
+const HANGUP_UNSUPPORTED_MESSAGE =
+  "This call is on the SIP trunk and can't be ended early — it will stop on its own at " +
+  "the 10-minute cap.";
 
 /**
  * Owner-checked hang-up of an in-progress call, shared by the cancel HTTP
@@ -34,8 +46,16 @@ export async function cancelCallForUser(
 
   if (call.callSid) {
     try {
-      await hangupTwilioCall(call.callSid);
+      await endLiveCall(call.callSid, call.provider ?? "twilio");
     } catch (err) {
+      if (err instanceof HangupUnsupportedError) {
+        // The call is genuinely still running. Marking it cancelled would lie to
+        // the user, stop the sweeper watching it (it only follows `calling`
+        // calls) and start the report on a call still in progress — so leave the
+        // row untouched and say so.
+        console.warn(`cancelCall: cannot hang up ${callId}`, err);
+        return { ok: true, hangupUnsupported: true, message: HANGUP_UNSUPPORTED_MESSAGE };
+      }
       console.error(`cancelCall: hangup failed for ${callId}`, err);
     }
   }
