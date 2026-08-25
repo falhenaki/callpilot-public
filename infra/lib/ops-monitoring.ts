@@ -32,6 +32,11 @@ export interface MonitoredFn {
   errorsPerPeriod?: number;
   /** Override the log filter pattern for this function; false disables it. */
   logErrorPattern?: string | false;
+  /** Extra log-pattern alarms for this function, each with its own threshold
+   *  (default 1). For signals the generic error alarm would swallow — e.g. a
+   *  single forfeited billing charge on a function whose errorsPerPeriod is
+   *  raised to tolerate transient blips. */
+  extraLogAlarms?: { name: string; pattern: string; threshold?: number }[];
   /** For SCHEDULED functions: how often it's expected to run, per hour
    *  (e.g. every-5-min = 12, every-minute = 60). Adds a liveness alarm that
    *  fires if the function STOPS running entirely — the silent-failure class
@@ -98,15 +103,23 @@ export class OpsMonitoring extends Construct {
       }).addAlarmAction(alert);
 
       const pattern = m.logErrorPattern ?? defaultPattern;
-      if (pattern !== false) {
+      const extras = m.extraLogAlarms ?? [];
+      // Create the log group (CDK) so metric filters deploy on a fresh account
+      // where the function has never run. Lambda logs into this same-named group.
+      // Only when something actually filters on it, so `logErrorPattern: false`
+      // with no extras still creates nothing.
+      const logGroup =
+        pattern !== false || extras.length > 0
+          ? new logs.LogGroup(this, `${m.name}LogGroup`, {
+              logGroupName,
+              retention: logs.RetentionDays.ONE_MONTH,
+              removalPolicy: cdk.RemovalPolicy.DESTROY,
+            })
+          : undefined;
+
+      if (pattern !== false && logGroup) {
         const filter = new logs.MetricFilter(this, `${m.name}LogErrors`, {
-          // Create the log group (CDK) so the metric filter deploys on a fresh account
-          // where the function has never run. Lambda logs into this same-named group.
-          logGroup: new logs.LogGroup(this, `${m.name}LogGroup`, {
-            logGroupName,
-            retention: logs.RetentionDays.ONE_MONTH,
-            removalPolicy: cdk.RemovalPolicy.DESTROY,
-          }),
+          logGroup,
           filterPattern: logs.FilterPattern.literal(pattern),
           metricNamespace: `Ops/${props.project}`,
           metricName: `${m.name}LogErrors`,
@@ -118,6 +131,26 @@ export class OpsMonitoring extends Construct {
           metric: filter.metric({ period: cdk.Duration.minutes(5), statistic: "Sum" }),
           threshold,
           evaluationPeriods: 2,
+          comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+          treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+        }).addAlarmAction(alert);
+      }
+
+      for (const extra of extras) {
+        if (!logGroup) continue;
+        const extraFilter = new logs.MetricFilter(this, `${m.name}${extra.name}Filter`, {
+          logGroup,
+          filterPattern: logs.FilterPattern.literal(extra.pattern),
+          metricNamespace: `Ops/${props.project}`,
+          metricName: `${m.name}${extra.name}`,
+          metricValue: "1",
+        });
+        new cloudwatch.Alarm(this, `${m.name}${extra.name}Alarm`, {
+          alarmName: `${props.project}-${m.name}-${extra.name.toLowerCase()}`,
+          alarmDescription: describe(m.name, extra.name.toLowerCase(), logGroupName),
+          metric: extraFilter.metric({ period: cdk.Duration.minutes(5), statistic: "Sum" }),
+          threshold: extra.threshold ?? 1,
+          evaluationPeriods: 1,
           comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
           treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
         }).addAlarmAction(alert);

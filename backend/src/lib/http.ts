@@ -35,10 +35,19 @@ export function paymentRequired(message: string): APIGatewayProxyResultV2 {
   return json(402, { error: message });
 }
 
+/**
+ * The only body a 500 ever returns. Upstream failures carry vendor payloads,
+ * request ids, agent/phone-number ids and which env var is unset — detail that
+ * helps whoever reads the logs and nobody else — so the error is logged in full
+ * (CloudWatch, where the OpsMonitoring log-error filter picks it up) and the
+ * caller gets this instead. Messages meant for the user are raised as
+ * `UserFacingError` and returned by the handler's own catch, not from here.
+ */
+const GENERIC_ERROR = "Something went wrong. Please try again.";
+
 export function serverError(err: unknown): APIGatewayProxyResultV2 {
   console.error(err);
-  const message = err instanceof Error ? err.message : "Internal server error";
-  return json(500, { error: message });
+  return json(500, { error: GENERIC_ERROR });
 }
 
 export function parseBody<T>(body: string | undefined, isBase64Encoded?: boolean): T {

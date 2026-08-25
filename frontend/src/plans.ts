@@ -1,3 +1,4 @@
+import type { ListKey, StringKey } from "./i18n";
 import type { Tier } from "./types";
 
 /**
@@ -14,18 +15,23 @@ export const MIN_BILLABLE_MINUTES = 2;
 /** New accounts get this many free calls before they need to subscribe. */
 export const FREE_TRIAL_CALLS = 2;
 
+/**
+ * Prices and tiers are data; everything readable is a message-catalogue key —
+ * run `name`/`minutes`/`blurb`/`valueNote`/`trial`/`period` through `t()` and
+ * `features` through `tList()`.
+ */
 export interface PlanCard {
   tier: Exclude<Tier, "none" | "comped">;
-  name: string;
+  name: StringKey;
   price: string;
-  period: string;
-  minutes: string;
-  blurb: string;
-  features: string[];
+  period: StringKey;
+  minutes: StringKey;
+  blurb: StringKey;
+  features: ListKey;
   /** Small value-anchor pill, e.g. "3× the minutes of Starter". */
-  valueNote?: string;
+  valueNote?: StringKey;
   /** Shown as a badge, e.g. the free-calls trial. */
-  trial?: string;
+  trial?: StringKey;
   /** When set, the card leads with "Free" and the price renders as fine print. */
   freeLead?: boolean;
   highlight?: boolean;
@@ -34,57 +40,45 @@ export interface PlanCard {
 export const PLAN_CARDS: PlanCard[] = [
   {
     tier: "starter",
-    name: "Starter",
+    name: "plans.starter.name",
     price: "$19",
-    period: "/mo",
-    minutes: "60 minutes / month",
-    blurb: "For the errands you’d rather hand off than make yourself.",
-    trial: "Free trial",
+    period: "plans.period",
+    minutes: "plans.starter.minutes",
+    blurb: "plans.starter.blurb",
+    trial: "plans.starter.trial",
     freeLead: true,
-    features: [
-      "Side-by-side call reports",
-      "Call recordings & transcripts",
-      "Negotiation on every call",
-      "Per-task minute budgets",
-    ],
+    features: "plans.starter.features",
   },
   {
     tier: "pro",
-    name: "Pro",
+    name: "plans.pro.name",
     price: "$49",
-    period: "/mo",
-    minutes: "180 minutes / month",
-    valueNote: "3× the minutes of Starter",
-    blurb: "Shop around in bulk — quotes, bookings, and price checks.",
+    period: "plans.period",
+    minutes: "plans.pro.minutes",
+    valueNote: "plans.pro.valueNote",
+    blurb: "plans.pro.blurb",
     highlight: true,
-    features: [
-      "Everything in Starter",
-      "Call up to 5 numbers with one prompt",
-      "Scheduled & recurring calls",
-    ],
+    features: "plans.pro.features",
   },
   {
     tier: "scale",
-    name: "Scale",
+    name: "plans.scale.name",
     price: "$199",
-    period: "/mo",
-    minutes: "800 minutes / month",
-    valueNote: "Over 4× the minutes of Pro",
-    blurb: "High-volume outreach for power users and small teams.",
-    features: [
-      "Everything in Pro",
-      "Call up to 10 numbers at once",
-    ],
+    period: "plans.period",
+    minutes: "plans.scale.minutes",
+    valueNote: "plans.scale.valueNote",
+    blurb: "plans.scale.blurb",
+    features: "plans.scale.features",
   },
 ];
 
-export const TIER_LABELS: Record<Tier, string> = {
-  none: "No plan",
-  trial: "Trial",
-  starter: "Starter",
-  pro: "Pro",
-  scale: "Scale",
-  comped: "Comped (unlimited)",
+export const TIER_LABELS: Record<Tier, StringKey> = {
+  none: "tier.none",
+  trial: "tier.trial",
+  starter: "tier.starter",
+  pro: "tier.pro",
+  scale: "tier.scale",
+  comped: "tier.comped",
 };
 
 export const ENTERPRISE_EMAIL =

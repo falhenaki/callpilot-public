@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ArrowRight, Check } from "lucide-react";
+import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 /**
@@ -8,6 +9,7 @@ import { cn } from "@/lib/utils";
  * Swap `handleSubmit` for an API call when the list provider is connected.
  */
 export function Newsletter({ className, compact = false }: { className?: string; compact?: boolean }) {
+  const { t } = useI18n();
   const [email, setEmail] = useState("");
   const [done, setDone] = useState(false);
 
@@ -31,7 +33,7 @@ export function Newsletter({ className, compact = false }: { className?: string;
         )}
       >
         <Check className="size-4 shrink-0" aria-hidden />
-        You’re on the list — watch your inbox.
+        {t("newsletter.done")}
       </div>
     );
   }
@@ -39,7 +41,7 @@ export function Newsletter({ className, compact = false }: { className?: string;
   return (
     <form onSubmit={handleSubmit} className={cn("flex flex-col gap-2 sm:flex-row", className)}>
       <label htmlFor={compact ? "nl-compact" : "nl"} className="sr-only">
-        Email address
+        {t("newsletter.emailLabel")}
       </label>
       <input
         id={compact ? "nl-compact" : "nl"}
@@ -47,15 +49,15 @@ export function Newsletter({ className, compact = false }: { className?: string;
         required
         value={email}
         onChange={(e) => setEmail(e.target.value)}
-        placeholder="you@example.com"
+        placeholder={t("newsletter.placeholder")}
         className="h-11 flex-1 rounded-xl border border-border/80 bg-card/60 px-4 text-sm text-foreground outline-none backdrop-blur-sm transition-colors placeholder:text-muted-foreground focus-visible:border-primary/60 focus-visible:ring-[3px] focus-visible:ring-primary/25"
       />
       <button
         type="submit"
         className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-[var(--glow-signal)] transition-all hover:brightness-110"
       >
-        Subscribe
-        <ArrowRight className="size-4" aria-hidden />
+        {t("newsletter.subscribe")}
+        <ArrowRight className="size-4 flip-rtl" aria-hidden />
       </button>
     </form>
   );

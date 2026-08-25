@@ -1,16 +1,16 @@
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
-import { billableSeconds, getAccount, incrementSecondsUsed } from "../lib/accounts";
+import { chargeCall, chargePendingMarker, getAccount } from "../lib/accounts";
 import {
   findCallByConversationId,
   getCallsForTask,
   getTask,
-  markCallCharged,
   updateCall,
   updateTask,
 } from "../lib/ddb";
 import { verifyWebhookSignature } from "../lib/elevenlabs";
 import { json } from "../lib/http";
+import { getElevenLabsWebhookSecret } from "../lib/secrets";
 import { hasSpeech, mapTranscript, type RawTranscriptTurn } from "../lib/transcript";
 import { TERMINAL_CALL_STATUSES, type TranscriptTurn } from "../lib/types";
 
@@ -37,7 +37,7 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
     ? Buffer.from(event.body ?? "", "base64").toString("utf8")
     : (event.body ?? "");
 
-  const secret = process.env.ELEVENLABS_WEBHOOK_SECRET ?? "";
+  const secret = await getElevenLabsWebhookSecret();
   const signature = event.headers["elevenlabs-signature"];
   if (!verifyWebhookSignature(rawBody, signature, secret)) {
     console.warn("Webhook signature verification failed");
@@ -69,24 +69,32 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
 
   const failed = data.status === "failed" || data.analysis?.call_successful === "failure";
   const durationSecs = data.metadata?.call_duration_secs;
+  // The account is read before the call is finalized because the finalizing
+  // write carries the pending-charge marker.
+  const task = await getTask(call.taskId);
+  const account = task ? await getAccount(task.userId) : null;
+  const comped = account?.comped ?? false;
+
+  // Marking the charge owed on the same write that finalizes the call is what
+  // keeps it recoverable: if the deduction below fails (or there's no account
+  // record yet), the sweep still sees a call that owes seconds.
   await updateCall(call.taskId, call.callId, {
     status: failed ? "failed" : "completed",
     transcript,
     summary: data.analysis?.transcript_summary,
     durationSecs,
+    ...chargePendingMarker(durationSecs, comped),
     ...(failed && !hasSpeech(transcript) ? { error: "Call was not answered or failed" } : {}),
   });
 
-  const [task, calls] = await Promise.all([getTask(call.taskId), getCallsForTask(call.taskId)]);
-
-  // Charge the actual call time exactly once.
-  if (task && durationSecs && (await markCallCharged(call.taskId, call.callId))) {
-    const account = await getAccount(task.userId);
-    if (account && !account.comped)
-      await incrementSecondsUsed(task.userId, billableSeconds(durationSecs));
+  // Charge the call's billable time exactly once.
+  if (task) {
+    await chargeCall(task.userId, call.taskId, call.callId, durationSecs, comped);
   }
 
-  // If that was the last outstanding call, generate the report.
+  // If that was the last outstanding call, generate the report. Read after the
+  // update above so this call's own terminal status counts.
+  const calls = await getCallsForTask(call.taskId);
   const allDone = calls.every((c) => TERMINAL_CALL_STATUSES.includes(c.status));
   if (task && task.status === "calling" && allDone) {
     await updateTask(call.taskId, { status: "generating_report" });

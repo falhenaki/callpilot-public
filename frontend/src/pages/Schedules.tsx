@@ -5,8 +5,10 @@ import { api } from "../api";
 import type { Schedule } from "../types";
 import { Aurora } from "@/components/Aurora";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/i18n";
 
 export default function Schedules() {
+  const { t, fmt } = useI18n();
   const [schedules, setSchedules] = useState<Schedule[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -25,19 +27,19 @@ export default function Schedules() {
   };
 
   if (error) return <p className="text-sm text-destructive">{error}</p>;
-  if (!schedules) return <p className="text-muted-foreground">Loading…</p>;
+  if (!schedules) return <p className="text-muted-foreground">{t("app.loading")}</p>;
 
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
         <div>
-          <p className="telemetry text-primary">Recurring &amp; queued</p>
-          <h1 className="mt-1.5 text-2xl font-bold tracking-tight">Scheduled calls</h1>
+          <p className="telemetry text-primary">{t("schedules.kicker")}</p>
+          <h1 className="mt-1.5 text-2xl font-bold tracking-tight">{t("schedules.title")}</h1>
         </div>
         <Button asChild size="sm">
           <Link to="/new">
             <Plus className="size-4" aria-hidden="true" />
-            New task
+            {t("nav.newTask")}
           </Link>
         </Button>
       </div>
@@ -49,8 +51,11 @@ export default function Schedules() {
             <CalendarClock className="size-6" aria-hidden="true" />
           </span>
           <p className="mt-4 text-sm text-muted-foreground">
-            No scheduled calls. When creating a task, choose <span className="font-medium text-foreground">Schedule</span> or{" "}
-            <span className="font-medium text-foreground">Repeat</span> to set one up.
+            {t("schedules.emptyBefore")}{" "}
+            <span className="font-medium text-foreground">{t("newTask.when.later")}</span>{" "}
+            {t("schedules.emptyOr")}{" "}
+            <span className="font-medium text-foreground">{t("newTask.when.repeat")}</span>{" "}
+            {t("schedules.emptyAfter")}
           </p>
         </div>
       ) : (
@@ -67,30 +72,32 @@ export default function Schedules() {
                     {s.recurrence === "cron" ? (
                       <>
                         <Repeat className="size-3.5 text-primary" aria-hidden="true" />
-                        Repeats · <span className="font-mono tabular-nums text-foreground/80">{s.cron}</span>
-                        {s.rememberPrevious && " · remembers previous calls"}
+                        {t("schedules.repeats")}{" "}
+                        <span className="ltr-content font-mono tabular-nums text-foreground/80">{s.cron}</span>
+                        {s.rememberPrevious && t("schedules.remembers")}
                       </>
                     ) : (
                       <>
                         <CalendarClock className="size-3.5 text-primary" aria-hidden="true" />
-                        One-time
+                        {t("schedules.oneTime")}
                       </>
                     )}
                   </span>
                 </div>
                 <p className="mt-1.5 text-xs text-muted-foreground">
-                  Next: <span className="font-mono tabular-nums text-primary">{new Date(s.nextRunAt).toLocaleString()}</span>
+                  {t("schedules.next")}{" "}
+                  <span className="font-mono tabular-nums text-primary">{fmt.dateTime(s.nextRunAt)}</span>
                 </p>
                 <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                   <Users className="size-3.5" aria-hidden="true" />
-                  <span className="tabular-nums">{s.businesses.length}</span> recipient{s.businesses.length === 1 ? "" : "s"}
+                  <span className="tabular-nums">{t("schedules.recipients", { count: s.businesses.length })}</span>
                 </p>
               </div>
               <button
                 onClick={() => cancel(s.scheduleId)}
                 className="shrink-0 rounded-xl border border-border/80 px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-destructive/50 hover:text-destructive"
               >
-                Cancel
+                {t("schedules.cancel")}
               </button>
             </div>
           </div>

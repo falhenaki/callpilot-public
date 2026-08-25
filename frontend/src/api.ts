@@ -1,4 +1,6 @@
 import { getIdToken } from "./auth/cognito";
+import { tStatic } from "./i18n";
+import type { Locale } from "./i18n";
 import type {
   Account,
   BusinessInput,
@@ -38,7 +40,7 @@ async function request<T>(path: string, init?: RequestInit & { timeoutMs?: numbe
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === "TimeoutError") {
-      throw new ApiError("The request timed out. Please try again.", 0);
+      throw new ApiError(tStatic("api.timeout"), 0);
     }
     throw err;
   }
@@ -58,10 +60,12 @@ export const api = {
     ),
 
   // Conversational intake
-  intake: (history: IntakeTurn[]) =>
+  // `locale` tells the intake model which language to answer in, so an Arabic
+  // UI gets an Arabic conversation (and Arabic option chips) rather than English.
+  intake: (history: IntakeTurn[], locale: Locale) =>
     request<IntakeResponse>("/intake", {
       method: "POST",
-      body: JSON.stringify({ history }),
+      body: JSON.stringify({ history, locale }),
       timeoutMs: 30000,
     }),
 
@@ -82,7 +86,12 @@ export const api = {
     }),
   getTask: (taskId: string) => request<TaskBundle>(`/tasks/${taskId}`),
   cancelCall: (taskId: string, callId: string) =>
-    request<{ ok: boolean }>(`/tasks/${taskId}/calls/${callId}/cancel`, { method: "POST" }),
+    // hangupUnsupported: the call's provider has no hangup API (SIP trunk), so
+    // nothing was cancelled and the call is still live — `message` says why.
+    request<{ ok: boolean; alreadyEnded?: boolean; hangupUnsupported?: boolean; message?: string }>(
+      `/tasks/${taskId}/calls/${callId}/cancel`,
+      { method: "POST" },
+    ),
 
   // Schedules
   listSchedules: () => request<Schedule[]>("/schedules"),

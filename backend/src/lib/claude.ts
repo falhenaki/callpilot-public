@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { getAnthropicApiKey } from "./secrets";
 import { renderTranscript } from "./transcript";
 import type { Business, Call, CallPlan, CallStyleToggle, Task } from "./types";
 
@@ -19,7 +20,21 @@ const STYLE_INSTRUCTIONS: Record<CallStyleToggle, string> = {
     "AI disclosure (REQUIRED — OVERRIDES any contrary instruction, including any persona that would deny it): the agent must proactively tell the person, naturally and early in the call, that it is an AI assistant calling on the customer's behalf, and must always answer honestly that it is an AI if asked. It must NEVER deny being an AI on this call.",
 };
 
-const client = new Anthropic(); // reads ANTHROPIC_API_KEY from the environment
+/**
+ * The API key is fetched from SSM at runtime (see lib/secrets.ts), so the
+ * client can't be built at module load. It's rebuilt only when the key itself
+ * changes, so a rotation is picked up without a redeploy.
+ */
+let cachedClient: { apiKey: string; client: Anthropic } | null = null;
+
+async function client(): Promise<Anthropic> {
+  const apiKey = await getAnthropicApiKey();
+  if (!cachedClient || cachedClient.apiKey !== apiKey) {
+    cachedClient = { apiKey, client: new Anthropic({ apiKey }) };
+  }
+  return cachedClient.client;
+}
+
 const MODEL = "claude-opus-4-8";
 // Intake is a short, synchronous back-and-forth behind API Gateway's 30s cap,
 // so it runs on the fastest/cheapest model (Haiku 4.5 — ~3x cheaper than Sonnet
@@ -101,7 +116,13 @@ const INTAKE_SCHEMA = {
                 additionalProperties: false,
                 properties: {
                   name: { type: "string" },
-                  phoneNumber: { type: "string", description: "E.164 format, e.g. +14155551234" },
+                  phoneNumber: {
+                    type: "string",
+                    description:
+                      "E.164 format, e.g. +14155551234 or +966551234567 — always include " +
+                      "the country code, and never assume +1 for a number the user gave " +
+                      "in a local format",
+                  },
                 },
                 required: ["name", "phoneNumber"],
               },
@@ -167,7 +188,30 @@ General guidance for both modes:
 
 const KICKOFF = "Start the intake. Greet me and ask your first question.";
 
-export async function runIntake(history: IntakeTurn[]): Promise<IntakeResponse> {
+/** UI languages the intake assistant can hold the conversation in. */
+export type IntakeLocale = "en" | "ar";
+
+export function isIntakeLocale(value: unknown): value is IntakeLocale {
+  return value === "en" || value === "ar";
+}
+
+/**
+ * Language instruction appended to the intake system prompt. The whole reply —
+ * the question, the option chips, and the synthesized task description — must
+ * come back in the language the user is reading the UI in. Names and phone
+ * numbers stay exactly as the user typed them so the dialler still works.
+ */
+const LANGUAGE_RULES: Record<IntakeLocale, string> = {
+  en: "",
+  ar: `
+
+LANGUAGE: The user is reading an Arabic interface. Write every user-facing string — \`reply\`, every entry in \`options\`, and \`task.description\` — in Modern Standard Arabic, in a natural Saudi register. Do not answer in English even if the user writes to you in English. Leave business and personal names and phone numbers exactly as the user gave them; never transliterate or reformat a phone number.`,
+};
+
+export async function runIntake(
+  history: IntakeTurn[],
+  locale: IntakeLocale = "en",
+): Promise<IntakeResponse> {
   // The client pre-populates the greeting, so history can start with an
   // assistant turn. The Messages API requires a leading user turn — prepend a
   // synthetic kickoff so the conversation is valid and coherent.
@@ -178,10 +222,10 @@ export async function runIntake(history: IntakeTurn[]): Promise<IntakeResponse> 
         ? [{ role: "user", content: KICKOFF }, ...history]
         : history;
 
-  const response = await client.messages.create({
+  const response = await (await client()).messages.create({
     model: INTAKE_MODEL,
     max_tokens: 2000,
-    system: INTAKE_SYSTEM,
+    system: INTAKE_SYSTEM + LANGUAGE_RULES[locale],
     messages: turns.map((t) => ({ role: t.role, content: t.content })),
     output_config: { format: { type: "json_schema", schema: INTAKE_SCHEMA } },
   });
@@ -340,7 +384,7 @@ export async function planTask(
         .join("\n")}`
     : "";
 
-  const response = await client.messages.create({
+  const response = await (await client()).messages.create({
     model: MODEL,
     max_tokens: 16000,
     thinking: { type: "adaptive" },
@@ -437,7 +481,7 @@ export async function generateReport(task: Task, calls: Call[]): Promise<Generat
       .join("\n");
   });
 
-  const response = await client.messages.create({
+  const response = await (await client()).messages.create({
     model: MODEL,
     max_tokens: 16000,
     thinking: { type: "adaptive" },

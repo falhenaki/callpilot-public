@@ -1,14 +1,19 @@
+import type { ListKey, StringKey } from "./i18n";
+
 // The AI callers users can put on the phone. Each maps to a backend voice id in
 // voices.ts (only the id is sent to the API — these personas are presentation only).
 // Avatars are AI-generated brand assets in /brand/avatars/.
+//
+// Every human-readable field is a message-catalogue key, so a caller reads the
+// same persona in whichever language the UI is in.
 export type Caller = {
   voiceId: string;
-  name: string;
+  name: StringKey;
   avatar: string;
-  language: string;
-  tagline: string;
-  bio: string;
-  strengths: string[];
+  language: StringKey;
+  tagline: StringKey;
+  bio: StringKey;
+  strengths: ListKey;
   /** Short greeting clip in this caller's voice (static asset). */
   preview: string;
 };
@@ -16,22 +21,22 @@ export type Caller = {
 export const CALLERS: Caller[] = [
   {
     voiceId: "gPPH6SLdL8XSX6GNJ40G",
-    name: "Brian",
+    name: "voices.brian.label",
     avatar: "/brand/avatars/brian.webp",
-    language: "English",
-    tagline: "Calm, friendly, hard to fluster",
-    bio: "Brian handles your English-language calls — quotes, bookings, and the back-and-forth of talking a price down. Warm and unhurried, he keeps to your goal and never oversteps it.",
-    strengths: ["Price negotiation", "Appointment booking", "Patient on hold"],
+    language: "callers.brian.language",
+    tagline: "callers.brian.tagline",
+    bio: "callers.brian.bio",
+    strengths: "callers.brian.strengths",
     preview: "/brand/voices/brian.mp3",
   },
   {
     voiceId: "AVxixRiQaPENWadYo6VD",
-    name: "Sara",
+    name: "voices.sara.label",
     avatar: "/brand/avatars/sara.webp",
-    language: "Saudi Arabic",
-    tagline: "Fluent, polite, precise",
-    bio: "Sara takes your Arabic-language calls in a natural Saudi dialect. She’s polished and respectful, gathers exactly what you asked for, and reports it back in plain language.",
-    strengths: ["Native Saudi dialect", "Confirming details", "Polite persistence"],
+    language: "callers.sara.language",
+    tagline: "callers.sara.tagline",
+    bio: "callers.sara.bio",
+    strengths: "callers.sara.strengths",
     preview: "/brand/voices/sara.mp3",
   },
 ];

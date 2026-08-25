@@ -3,8 +3,10 @@ import {
   DynamoDBDocumentClient,
   GetCommand,
   QueryCommand,
+  TransactWriteCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
+import { callKey, clearChargePending } from "./ddb";
 
 const TABLE_NAME = process.env.TABLE_NAME ?? "";
 
@@ -74,7 +76,7 @@ function accountKey(userId: string) {
 }
 
 function clean(item: Record<string, unknown>): Account {
-  const { PK, SK, GSI2PK, type, ...rest } = item;
+  const { PK, SK, GSI2PK, type, usageResetEvents, ...rest } = item;
   return rest as unknown as Account;
 }
 
@@ -165,19 +167,33 @@ export async function findAccountByStripeCustomer(customerId: string): Promise<A
   return item ? clean(item) : null;
 }
 
-/** Apply a subscription change (from Stripe) or a promo comp. */
+/**
+ * Apply a subscription change (from Stripe) or a promo comp.
+ *
+ * Returns false when `resetUsageFor` names a grant this account has already
+ * applied, in which case *nothing* is written. Skipping the whole update (not
+ * just the reset) is deliberate: a replay carries the same tier/quota/period
+ * values it originally did, so re-applying them would only risk clobbering a
+ * newer event's values with stale ones.
+ */
 export async function setSubscription(
   userId: string,
   attrs: {
     tier: Tier;
     secondsQuota: number;
     comped?: boolean;
-    resetUsage?: boolean;
+    /**
+     * Zero `secondsUsed`, keyed by the grant doing it (the Stripe event id, or
+     * `PROMO#<code>`). The key — not a bare boolean — is the whole point: it
+     * makes the reset idempotent per grant, so a Stripe redelivery can't hand
+     * out a second bundle of call minutes. Omit to leave usage untouched.
+     */
+    resetUsageFor?: string;
     stripeCustomerId?: string;
     stripeSubscriptionId?: string | null;
     currentPeriodEnd?: string | null;
   },
-): Promise<void> {
+): Promise<boolean> {
   const names: Record<string, string> = { "#tier": "tier", "#type": "type" };
   const values: Record<string, unknown> = {
     ":tier": attrs.tier,
@@ -186,10 +202,19 @@ export async function setSubscription(
     ":now": new Date().toISOString(),
   };
   const sets = ["#tier = :tier", "secondsQuota = :quota", "#type = :type", "updatedAt = :now"];
+  const adds: string[] = [];
 
-  if (attrs.resetUsage) {
+  if (attrs.resetUsageFor) {
     values[":zero"] = 0;
     sets.push("secondsUsed = :zero");
+    // Remember every grant applied, not just the most recent one: two grants
+    // can land seconds apart (checkout.session.completed then invoice.paid),
+    // and a retry of the older one must still be recognised as already applied.
+    // ~35 bytes per grant, one grant per billing period — centuries away from
+    // the 400KB item limit.
+    values[":grant"] = attrs.resetUsageFor;
+    values[":grantSet"] = new Set([attrs.resetUsageFor]);
+    adds.push("usageResetEvents :grantSet");
   }
   if (attrs.comped !== undefined) {
     values[":comped"] = attrs.comped;
@@ -209,15 +234,31 @@ export async function setSubscription(
     sets.push("currentPeriodEnd = :cpe");
   }
 
-  await doc.send(
-    new UpdateCommand({
-      TableName: TABLE_NAME,
-      Key: accountKey(userId),
-      UpdateExpression: `SET ${sets.join(", ")}`,
-      ExpressionAttributeNames: names,
-      ExpressionAttributeValues: values,
-    }),
-  );
+  // Apply the grant only if this account hasn't already recorded it.
+  const guard = attrs.resetUsageFor
+    ? "attribute_not_exists(usageResetEvents) OR NOT contains(usageResetEvents, :grant)"
+    : undefined;
+
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: accountKey(userId),
+        UpdateExpression:
+          `SET ${sets.join(", ")}` + (adds.length ? ` ADD ${adds.join(", ")}` : ""),
+        ExpressionAttributeNames: names,
+        ExpressionAttributeValues: values,
+        ...(guard ? { ConditionExpression: guard } : {}),
+      }),
+    );
+    return true;
+  } catch (err) {
+    if (err instanceof Error && err.name === "ConditionalCheckFailedException") {
+      console.info(`Grant ${attrs.resetUsageFor} already applied to ${userId} — skipping`);
+      return false;
+    }
+    throw err;
+  }
 }
 
 /** Update the customer profile (name / callback number / knowledge) used on calls. */
@@ -241,18 +282,121 @@ export async function updateProfile(
   );
 }
 
-/** Atomically add consumed call seconds; returns the new total. */
-export async function incrementSecondsUsed(userId: string, by: number): Promise<number> {
-  const res = await doc.send(
-    new UpdateCommand({
-      TableName: TABLE_NAME,
-      Key: accountKey(userId),
-      UpdateExpression: "ADD secondsUsed :n SET updatedAt = :now",
-      ExpressionAttributeValues: { ":n": Math.round(by), ":now": new Date().toISOString() },
-      ReturnValues: "UPDATED_NEW",
-    }),
+/**
+ * Attributes to write on the update that finalizes a billable call, marking the
+ * charge as owed. `chargeCall` clears the marker when billing settles, so a
+ * charge that fails (or finds no account yet) is retried by the sweep instead of
+ * being lost the moment the call goes terminal.
+ */
+export function chargePendingMarker(
+  durationSecs: number | undefined,
+  comped: boolean,
+): { chargePending?: boolean } {
+  return !comped && durationSecs ? { chargePending: true } : {};
+}
+
+/**
+ * Outcome of a charge attempt.
+ * - `charged` — the seconds were deducted by this attempt.
+ * - `already-charged` — another path got there first; nothing owed.
+ * - `not-billable` — comped account or no call time to charge.
+ * - `pending` — nothing could be settled yet (the account record isn't readable,
+ *   or the write failed); the call keeps its `chargePending` marker and the
+ *   sweep retries it.
+ */
+export type ChargeResult = "charged" | "already-charged" | "not-billable" | "pending";
+
+/** True when a transaction was cancelled by the condition on the given item. */
+function conditionFailedOn(err: unknown, index: number): boolean {
+  const reasons = (err as { CancellationReasons?: { Code?: string }[] }).CancellationReasons;
+  return reasons?.[index]?.Code === "ConditionalCheckFailed";
+}
+
+/** Drop the retry marker on a call that is settled; never fatal to the charge. */
+async function settle(taskId: string, callId: string): Promise<void> {
+  await clearChargePending(taskId, callId).catch((err) =>
+    console.error(`chargeCall: could not settle ${taskId}/${callId}`, err),
   );
-  return (res.Attributes?.secondsUsed as number) ?? 0;
+}
+
+/**
+ * Charge one finished call against the account's quota — the single entry point
+ * for call billing, so every path (poll-driven reconcile, the ElevenLabs
+ * post-call webhook, and the sweep's retry, whichever wins the race) charges the
+ * same amount exactly once.
+ *
+ * The guard and the deduction are one transaction: marking the call charged and
+ * adding the seconds either both apply or neither does. That makes a retry safe
+ * whatever went wrong — a second attempt after an ambiguous failure is refused
+ * by the call's own condition if the first one landed, so seconds can never be
+ * charged twice, and never silently lost either. Both items must already exist,
+ * so a stale key can't upsert a phantom call or account.
+ */
+export async function chargeCall(
+  userId: string,
+  taskId: string,
+  callId: string,
+  durationSecs: number | undefined,
+  comped: boolean,
+): Promise<ChargeResult> {
+  // Comped accounts bypass quota whatever the call ran to, so any marker on the
+  // call is stale and safe to drop.
+  if (comped) {
+    await settle(taskId, callId);
+    return "not-billable";
+  }
+
+  // Having no duration is only *this* caller's view of the call: the webhook's
+  // duration is optional metadata and reconcile's can be absent too, while
+  // another path may already have marked the call pending off a real one.
+  // Clearing here would drop that charge for good, so leave the marker alone —
+  // the sweep reads the duration off the call item itself and settles it there.
+  if (!durationSecs) return "not-billable";
+
+  const secs = billableSeconds(durationSecs);
+  try {
+    await doc.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          {
+            Update: {
+              TableName: TABLE_NAME,
+              Key: callKey(taskId, callId),
+              UpdateExpression: "SET charged = :true, chargedSecs = :secs REMOVE chargePending",
+              ConditionExpression:
+                "attribute_exists(SK) AND (attribute_not_exists(charged) OR charged = :false)",
+              ExpressionAttributeValues: { ":true": true, ":false": false, ":secs": secs },
+            },
+          },
+          {
+            Update: {
+              TableName: TABLE_NAME,
+              Key: accountKey(userId),
+              UpdateExpression: "ADD secondsUsed :secs SET updatedAt = :now",
+              ConditionExpression: "attribute_exists(SK)",
+              ExpressionAttributeValues: { ":secs": secs, ":now": new Date().toISOString() },
+            },
+          },
+        ],
+      }),
+    );
+    return "charged";
+  } catch (err) {
+    // The call already carries a charge (or no longer exists) — settled either
+    // way, so drop the marker rather than retrying forever.
+    if (conditionFailedOn(err, 0)) {
+      await settle(taskId, callId);
+      return "already-charged";
+    }
+    // No account row to charge, or the write failed. Nothing was deducted (the
+    // transaction is all-or-nothing), so leave the marker for the sweep.
+    if (conditionFailedOn(err, 1)) {
+      console.warn(`chargeCall: no account ${userId} for call ${taskId}/${callId} — retrying later`);
+    } else {
+      console.error(`chargeCall: charge failed for ${taskId}/${callId} — retrying later`, err);
+    }
+    return "pending";
+  }
 }
 
 export function secondsRemaining(account: Account): number {

@@ -20,63 +20,33 @@ import { Aurora, SignalBars } from "@/components/Aurora";
 import { Reveal } from "@/components/Reveal";
 import { Button } from "@/components/ui/button";
 import { Marquee } from "@/components/ui/marquee";
+import { useI18n } from "@/i18n";
+import type { StringKey } from "@/i18n";
 
-const STEPS = [
-  {
-    icon: MessageSquareText,
-    title: "Describe the task",
-    body: "Tell CallPilot what you need in plain language. It asks a couple of quick questions to nail down the details.",
-  },
-  {
-    icon: PhoneCall,
-    title: "The agent makes the calls",
-    body: "An AI voice agent dials each business, asks your questions, gathers prices and availability — and even haggles.",
-  },
-  {
-    icon: FileText,
-    title: "You get a report",
-    body: "A side-by-side comparison and a clear recommendation land in your inbox. You just decide. No phone tag.",
-  },
+const STEPS: { icon: typeof MessageSquareText; title: StringKey; body: StringKey }[] = [
+  { icon: MessageSquareText, title: "landing.step1.title", body: "landing.step1.body" },
+  { icon: PhoneCall, title: "landing.step2.title", body: "landing.step2.body" },
+  { icon: FileText, title: "landing.step3.title", body: "landing.step3.body" },
 ];
 
-const TRUST = [
-  {
-    icon: ShieldCheck,
-    title: "You stay in control",
-    body: "You set the goal; the agent sticks to it. Nothing happens that you didn’t ask for.",
-  },
-  {
-    icon: CreditCard,
-    title: "It won’t spend your money",
-    body: "The agent never agrees to a payment, deposit, or contract on your behalf. Holding a free booking is as far as it goes.",
-  },
-  {
-    icon: FileText,
-    title: "Read every word",
-    body: "Each call comes back with a full transcript and a plain-English summary — you see exactly what was said.",
-  },
-  {
-    icon: BadgeCheck,
-    title: "Honest by design",
-    body: "No shady impersonation. Where the law requires it, the agent tells people it’s an AI calling for you.",
-  },
+const TRUST: { icon: typeof ShieldCheck; title: StringKey; body: StringKey }[] = [
+  { icon: ShieldCheck, title: "landing.trust1.title", body: "landing.trust1.body" },
+  { icon: CreditCard, title: "landing.trust2.title", body: "landing.trust2.body" },
+  { icon: FileText, title: "landing.trust3.title", body: "landing.trust3.body" },
+  { icon: BadgeCheck, title: "landing.trust4.title", body: "landing.trust4.body" },
 ];
 
-const USE_CASES = [
-  "Negotiating a car quote",
-  "Booking a dentist appointment",
-  "Confirming a hangout with a friend",
-  "Chasing down a refund",
-  "Checking restaurant availability",
-  "Getting three insurance quotes",
-  "Rescheduling a delivery",
-  "Asking if it’s in stock",
-  "Finding the cheapest tow truck",
+/** Console-showcase callouts, in display order. */
+const DECK_FEATURES: { k: StringKey; v: StringKey }[] = [
+  { k: "landing.deck.f1.k", v: "landing.deck.f1.v" },
+  { k: "landing.deck.f2.k", v: "landing.deck.f2.v" },
+  { k: "landing.deck.f3.k", v: "landing.deck.f3.v" },
 ];
 
 export default function Landing() {
   const navigate = useNavigate();
   const { status } = useAuth();
+  const { t, tList, fmt } = useI18n();
   const [draft, setDraft] = useState("");
   const [busyTier, setBusyTier] = useState<string | null>(null);
   const { playing, play } = useVoicePreview();
@@ -133,21 +103,21 @@ export default function Landing() {
             className="group inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3.5 py-1.5 text-xs text-foreground/90 backdrop-blur-sm transition-colors hover:bg-primary/15"
           >
             <SignalBars className="text-primary [height:0.7rem]" />
-            <span>Your first 2 calls are on us</span>
-            <ArrowRight className="size-3 text-primary transition-transform group-hover:translate-x-0.5" aria-hidden />
+            <span>{t("landing.badge")}</span>
+            <ArrowRight className="size-3 flip-rtl nudge-fwd text-primary" aria-hidden />
           </Link>
 
           <h1 className="mt-7 text-balance text-5xl font-bold leading-[1.02] tracking-tight animate-rise sm:text-6xl md:text-7xl">
-            The AI that makes <br className="hidden sm:block" />
-            <span className="text-signal-gradient">the calls</span> you dread.
+            {t("landing.h1.lead")} <br className="hidden sm:block" />
+            <span className="text-signal-gradient">{t("landing.h1.highlight")}</span>{" "}
+            {t("landing.h1.tail")}
           </h1>
 
           <p
             className="mx-auto mt-6 max-w-xl text-pretty text-lg text-muted-foreground animate-rise"
             style={{ animationDelay: "0.08s" }}
           >
-            Hand off a quote, a booking, a price you want talked down. CallPilot’s voice agent dials
-            the businesses, negotiates, and reports back — so you just decide.
+            {t("landing.sub")}
           </p>
 
           <form
@@ -156,24 +126,24 @@ export default function Landing() {
             style={{ animationDelay: "0.1s" }}
           >
             <div className="relative flex-1">
-              <PhoneCall className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+              <PhoneCall className="pointer-events-none absolute start-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
               <input
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                aria-label="Describe the call you want handled"
-                placeholder="e.g., Book a dentist appointment, Get 3 insurance quotes"
-                className="h-13 w-full rounded-xl border border-border/80 bg-card/60 pl-11 pr-4 text-sm text-foreground outline-none backdrop-blur-md transition-colors placeholder:text-muted-foreground focus-visible:border-primary/60 focus-visible:ring-[3px] focus-visible:ring-primary/25"
+                aria-label={t("landing.input.label")}
+                placeholder={t("landing.input.placeholder")}
+                className="h-13 w-full rounded-xl border border-border/80 bg-card/60 pe-4 ps-11 text-sm text-foreground outline-none backdrop-blur-md transition-colors placeholder:text-muted-foreground focus-visible:border-primary/60 focus-visible:ring-[3px] focus-visible:ring-primary/25"
               />
             </div>
             <Button type="submit" size="lg" className="h-13 shrink-0 px-6 text-base">
-              Place this call
-              <ArrowRight className="size-4" aria-hidden />
+              {t("landing.cta")}
+              <ArrowRight className="size-4 flip-rtl" aria-hidden />
             </Button>
           </form>
           <p className="mt-3 text-xs text-muted-foreground animate-rise" style={{ animationDelay: "0.16s" }}>
-            Start typing — no signup yet. 2 calls free, then $19/mo after 7 days ·{" "}
+            {t("landing.finePrint")}
             <Link to="/pricing" className="text-foreground/80 underline-offset-4 hover:text-foreground hover:underline">
-              see pricing
+              {t("landing.finePrint.link")}
             </Link>
           </p>
 
@@ -182,21 +152,21 @@ export default function Landing() {
             className="mx-auto mt-10 flex max-w-lg flex-wrap items-center justify-center gap-x-7 gap-y-3 text-xs text-muted-foreground animate-rise"
             style={{ animationDelay: "0.22s" }}
           >
-            <Stat value="3" label="calls in parallel" />
+            <Stat value={fmt.digits(3)} label={t("landing.stat.parallel")} />
             <span className="hidden h-4 w-px bg-border sm:block" />
-            <Stat value="$1,250" label="best quote found" />
+            <Stat value={t("landing.stat.bestQuoteValue")} label={t("landing.stat.bestQuote")} />
             <span className="hidden h-4 w-px bg-border sm:block" />
-            <Stat value="0" label="minutes on hold — for you" />
+            <Stat value={fmt.digits(0)} label={t("landing.stat.hold")} />
           </div>
         </div>
       </section>
 
       {/* ── Use-case marquee ─────────────────────────────────── */}
       <section className="relative py-4">
-        <p className="telemetry mb-6 text-center text-muted-foreground">The calls people hand off</p>
+        <p className="telemetry mb-6 text-center text-muted-foreground">{t("landing.marquee.title")}</p>
         <div className="relative">
           <Marquee pauseOnHover className="[--duration:40s]">
-            {USE_CASES.map((useCase) => (
+            {tList("landing.useCases").map((useCase) => (
               <div
                 key={useCase}
                 className="flex items-center gap-2.5 rounded-full border border-border/70 bg-card/50 px-4 py-2 text-sm text-foreground/85 backdrop-blur-sm"
@@ -206,6 +176,8 @@ export default function Landing() {
               </div>
             ))}
           </Marquee>
+          {/* Edge fades stay physical: the mask hides the marquee at the left and
+              right edges of the viewport regardless of writing direction. */}
           <div className="pointer-events-none absolute inset-y-0 left-0 w-28 bg-gradient-to-r from-background to-transparent" />
           <div className="pointer-events-none absolute inset-y-0 right-0 w-28 bg-gradient-to-l from-background to-transparent" />
         </div>
@@ -214,14 +186,11 @@ export default function Landing() {
       {/* ── Console showcase ─────────────────────────────────── */}
       <section className="mx-auto mt-20 max-w-6xl px-5">
         <Reveal className="mx-auto max-w-2xl text-center">
-          <p className="telemetry text-primary">Mission deck</p>
+          <p className="telemetry text-primary">{t("landing.deck.kicker")}</p>
           <h2 className="mt-3 text-balance text-3xl font-bold tracking-tight sm:text-4xl">
-            Watch the work happen — not a spinner
+            {t("landing.deck.title")}
           </h2>
-          <p className="mt-4 text-muted-foreground">
-            Every call runs on a live deck: who’s being dialed, what’s been said, and a side-by-side
-            comparison with the reasoning behind the pick. No black box.
-          </p>
+          <p className="mt-4 text-muted-foreground">{t("landing.deck.body")}</p>
         </Reveal>
 
         <Reveal delay={0.1} className="relative mt-12">
@@ -231,7 +200,7 @@ export default function Landing() {
           <div className="overflow-hidden rounded-2xl border border-border/70 bg-card/40 p-2 shadow-2xl backdrop-blur-sm">
             <img
               src="/brand/console.webp"
-              alt="The CallPilot mission deck: a live activity timeline, an in-progress call waveform, and a side-by-side price comparison with one option highlighted."
+              alt={t("landing.deck.alt")}
               width={1376}
               height={768}
               loading="lazy"
@@ -241,15 +210,11 @@ export default function Landing() {
         </Reveal>
 
         <div className="mt-10 grid gap-5 sm:grid-cols-3">
-          {[
-            { k: "Live timeline", v: "See each call start, connect, ask, and wrap — in real time." },
-            { k: "Named progress", v: "“Calling 3 plumbers · comparing 4 quotes,” never a silent wait." },
-            { k: "The why", v: "Not just the winner — what it weighed and the tradeoffs it made." },
-          ].map((f, i) => (
+          {DECK_FEATURES.map((f, i) => (
             <Reveal key={f.k} delay={0.05 * i}>
               <div className="h-full rounded-xl border border-border/60 bg-card/40 p-5 backdrop-blur-sm">
-                <p className="font-display font-semibold text-foreground">{f.k}</p>
-                <p className="mt-1.5 text-sm text-muted-foreground">{f.v}</p>
+                <p className="font-display font-semibold text-foreground">{t(f.k)}</p>
+                <p className="mt-1.5 text-sm text-muted-foreground">{t(f.v)}</p>
               </div>
             </Reveal>
           ))}
@@ -259,30 +224,29 @@ export default function Landing() {
       {/* ── Meet the callers ─────────────────────────────────── */}
       <section className="mx-auto mt-28 max-w-6xl px-5">
         <Reveal className="mx-auto max-w-xl text-center">
-          <p className="telemetry text-primary">Meet the callers</p>
+          <p className="telemetry text-primary">{t("landing.callers.kicker")}</p>
           <h2 className="mt-3 text-balance text-3xl font-bold tracking-tight sm:text-4xl">
-            Pick the voice that dials for you
+            {t("landing.callers.title")}
           </h2>
-          <p className="mt-4 text-muted-foreground">
-            Real-sounding AI agents that stick to your goal and report back. More voices and
-            languages are on the way.
-          </p>
+          <p className="mt-4 text-muted-foreground">{t("landing.callers.body")}</p>
         </Reveal>
         <div className="mx-auto mt-12 grid max-w-3xl gap-6 sm:grid-cols-2">
           {CALLERS.map((c, i) => {
             const isPlaying = playing === c.name;
+            const name = t(c.name);
+            const language = t(c.language);
             return (
               <Reveal key={c.name} delay={0.08 * i}>
                 <button
                   type="button"
                   onClick={() => play(c.name, c.preview)}
-                  aria-label={`Hear ${c.name}'s voice`}
-                  className="group flex h-full w-full items-center gap-5 rounded-2xl border border-border/70 bg-card/50 p-6 text-left backdrop-blur-sm transition-colors hover:border-primary/40"
+                  aria-label={t("callers.hear", { name })}
+                  className="group flex h-full w-full items-center gap-5 rounded-2xl border border-border/70 bg-card/50 p-6 text-start backdrop-blur-sm transition-colors hover:border-primary/40"
                 >
                   <div className="relative shrink-0">
                     <img
                       src={c.avatar}
-                      alt={`${c.name}, the ${c.language} CallPilot agent`}
+                      alt={t("callers.avatarAlt", { name, language })}
                       width={80}
                       height={80}
                       loading="lazy"
@@ -302,11 +266,11 @@ export default function Landing() {
                     </span>
                   </div>
                   <div className="min-w-0">
-                    <h3 className="font-display text-xl font-semibold tracking-tight">{c.name}</h3>
-                    <p className="text-sm text-primary">{c.language}</p>
-                    <p className="mt-1.5 text-sm text-muted-foreground">{c.tagline}</p>
+                    <h3 className="font-display text-xl font-semibold tracking-tight">{name}</h3>
+                    <p className="text-sm text-primary">{language}</p>
+                    <p className="mt-1.5 text-sm text-muted-foreground">{t(c.tagline)}</p>
                     <span className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
-                      {isPlaying ? "Playing…" : "Tap to hear"}
+                      {isPlaying ? t("callers.playing") : t("callers.tapToHear")}
                     </span>
                   </div>
                 </button>
@@ -319,8 +283,8 @@ export default function Landing() {
             to="/company#callers"
             className="inline-flex items-center gap-1.5 text-sm font-medium text-primary underline-offset-4 hover:underline"
           >
-            Meet the team behind the calls
-            <ArrowRight className="size-3.5" aria-hidden />
+            {t("landing.callers.cta")}
+            <ArrowRight className="size-3.5 flip-rtl" aria-hidden />
           </Link>
         </div>
       </section>
@@ -328,15 +292,15 @@ export default function Landing() {
       {/* ── How it works ─────────────────────────────────────── */}
       <section id="how" className="mx-auto mt-28 max-w-6xl px-5 scroll-mt-24">
         <Reveal className="mx-auto max-w-xl text-center">
-          <p className="telemetry text-primary">How it works</p>
+          <p className="telemetry text-primary">{t("landing.how.kicker")}</p>
           <h2 className="mt-3 text-balance text-3xl font-bold tracking-tight sm:text-4xl">
-            From a sentence to an answer
+            {t("landing.how.title")}
           </h2>
-          <p className="mt-4 text-muted-foreground">Three steps, and the phone never touches your hand.</p>
+          <p className="mt-4 text-muted-foreground">{t("landing.how.body")}</p>
         </Reveal>
         <ol className="relative mt-14 grid gap-5 sm:grid-cols-3">
           {/* Signal line linking the steps. */}
-          <div className="pointer-events-none absolute left-0 right-0 top-9 hidden h-px bg-gradient-to-r from-transparent via-primary/40 to-transparent sm:block" />
+          <div className="pointer-events-none absolute inset-x-0 top-9 hidden h-px bg-gradient-to-r from-transparent via-primary/40 to-transparent sm:block" />
           {STEPS.map((step, i) => (
             <Reveal key={step.title} delay={0.08 * i} className="relative">
               <li className="group relative h-full overflow-hidden rounded-2xl border border-border/70 bg-card/50 p-6 backdrop-blur-sm transition-colors hover:border-primary/40">
@@ -344,10 +308,13 @@ export default function Landing() {
                   <span className="flex size-11 items-center justify-center rounded-xl border border-primary/25 bg-primary/10 text-primary shadow-[var(--glow-soft)]">
                     <step.icon className="size-5" aria-hidden />
                   </span>
-                  <span className="font-mono text-sm tabular-nums text-muted-foreground">0{i + 1}</span>
+                  <span className="font-mono text-sm tabular-nums text-muted-foreground">
+                    {fmt.digits(0)}
+                    {fmt.digits(i + 1)}
+                  </span>
                 </div>
-                <h3 className="mt-5 text-lg font-semibold tracking-tight">{step.title}</h3>
-                <p className="mt-2 text-sm text-muted-foreground">{step.body}</p>
+                <h3 className="mt-5 text-lg font-semibold tracking-tight">{t(step.title)}</h3>
+                <p className="mt-2 text-sm text-muted-foreground">{t(step.body)}</p>
               </li>
             </Reveal>
           ))}
@@ -357,23 +324,21 @@ export default function Landing() {
       {/* ── Trust ────────────────────────────────────────────── */}
       <section className="mx-auto mt-28 max-w-6xl px-5">
         <Reveal className="mx-auto max-w-xl text-center">
-          <p className="telemetry text-primary">Guardrails</p>
+          <p className="telemetry text-primary">{t("landing.trust.kicker")}</p>
           <h2 className="mt-3 text-balance text-3xl font-bold tracking-tight sm:text-4xl">
-            Hand off a call, without handing over control
+            {t("landing.trust.title")}
           </h2>
-          <p className="mt-4 text-muted-foreground">
-            It’s your name on the line. The agent plays by rules that keep it that way.
-          </p>
+          <p className="mt-4 text-muted-foreground">{t("landing.trust.body")}</p>
         </Reveal>
         <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          {TRUST.map((t, i) => (
-            <Reveal key={t.title} delay={0.05 * i}>
+          {TRUST.map((item, i) => (
+            <Reveal key={item.title} delay={0.05 * i}>
               <div className="h-full rounded-2xl border border-border/70 bg-card/50 p-6 backdrop-blur-sm">
                 <span className="flex size-11 items-center justify-center rounded-xl border border-border bg-secondary/60 text-primary">
-                  <t.icon className="size-5" aria-hidden />
+                  <item.icon className="size-5" aria-hidden />
                 </span>
-                <h3 className="mt-5 text-base font-semibold tracking-tight">{t.title}</h3>
-                <p className="mt-2 text-sm text-muted-foreground">{t.body}</p>
+                <h3 className="mt-5 text-base font-semibold tracking-tight">{t(item.title)}</h3>
+                <p className="mt-2 text-sm text-muted-foreground">{t(item.body)}</p>
               </div>
             </Reveal>
           ))}
@@ -383,13 +348,11 @@ export default function Landing() {
       {/* ── Pricing ──────────────────────────────────────────── */}
       <section className="mx-auto mt-28 max-w-6xl px-5">
         <Reveal className="mx-auto max-w-xl text-center">
-          <p className="telemetry text-primary">Pricing</p>
+          <p className="telemetry text-primary">{t("landing.pricing.kicker")}</p>
           <h2 className="mt-3 text-balance text-3xl font-bold tracking-tight sm:text-4xl">
-            Pay for minutes, not headaches
+            {t("landing.pricing.title")}
           </h2>
-          <p className="mt-4 text-muted-foreground">
-            Subscribe to a monthly bundle of call minutes. The agent dials; you just decide.
-          </p>
+          <p className="mt-4 text-muted-foreground">{t("landing.pricing.body")}</p>
         </Reveal>
         <Reveal delay={0.1} className="mt-12">
           <PricingGrid showActions busyTier={busyTier} onSubscribe={selectPlan} />
@@ -403,15 +366,15 @@ export default function Landing() {
             <Aurora className="-z-10" intensity="bold" />
             <div className="absolute inset-0 -z-10 bg-background/30" />
             <h2 className="text-balance text-4xl font-bold tracking-tight sm:text-5xl">
-              Stop dreading the phone.
+              {t("landing.final.title")}
             </h2>
             <p className="mx-auto mt-4 max-w-md text-pretty text-muted-foreground">
-              Let CallPilot handle the calls while you get on with your day.
+              {t("landing.final.body")}
             </p>
             <Button asChild size="lg" className="mt-9 px-7 text-base">
               <Link to="/signup">
-                Create your account
-                <ArrowRight className="size-4" aria-hidden />
+                {t("landing.final.cta")}
+                <ArrowRight className="size-4 flip-rtl" aria-hidden />
               </Link>
             </Button>
           </div>
