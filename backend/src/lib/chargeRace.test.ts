@@ -1,5 +1,5 @@
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account } from "./accounts";
 import type { Call, Task } from "./types";
 
@@ -157,6 +157,15 @@ function applyTransaction(items: { Update: Record<string, never> }[]) {
   h.items.set(callId, item);
   h.increments.push(secs);
 }
+
+// Every fixture is stamped 2026-08-25, and the sweep writes off a pending
+// charge older than CHARGE_RETRY_WINDOW_MS (24h) instead of retrying it — so
+// the clock must be pinned near the fixtures or the retry tests rot in a day.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-08-25T01:00:00.000Z"));
+});
+afterEach(() => vi.useRealTimers());
 
 beforeEach(() => {
   ddbMocks.updateTask.mockClear();
