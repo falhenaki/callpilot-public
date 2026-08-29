@@ -92,12 +92,15 @@ export class OpsMonitoring extends Construct {
         treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
       }).addAlarmAction(alert);
 
+      // Sustained throttling still alarms in ~10 min; a single burst on the
+      // every-minute schedulers (EventBridge retries those deliveries) no
+      // longer files a bug issue. Matches ops-monitoring v2.1 upstream.
       new cloudwatch.Alarm(this, `${m.name}Throttles`, {
         alarmName: `${props.project}-${m.name}-throttles`,
         alarmDescription: describe(m.name, "throttles", logGroupName),
         metric: m.fn.metricThrottles({ period: cdk.Duration.minutes(5), statistic: "Sum" }),
         threshold: 1,
-        evaluationPeriods: 1,
+        evaluationPeriods: 2,
         comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
         treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
       }).addAlarmAction(alert);
