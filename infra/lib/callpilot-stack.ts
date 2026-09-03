@@ -652,6 +652,10 @@ export class CallPilotStack extends cdk.Stack {
       repo: OPS_REPO,
       // Node runtime: console.error / runtime invoke errors log an ERROR level.
       runtimeDefaultPattern: '?"ERROR" ?"Task timed out"',
+      // No reserved concurrency anywhere and traffic is far below the account
+      // limit, so throttles never fire — skip the per-function throttle alarm
+      // ($0.10 each/mo) without losing any error visibility.
+      throttleAlarms: false,
       functions: allFns,
     });
     planFn.grantInvoke(createTaskFn);
