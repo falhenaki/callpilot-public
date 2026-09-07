@@ -436,6 +436,18 @@ export class CallPilotStack extends cdk.Stack {
       }),
     );
 
+    // Private cache of call recordings copied from ElevenLabs, so the MCP
+    // get_call_recording tool can hand agents a presigned URL (MCP access
+    // tokens can't pass the web routes' authorizer). Objects age out; the
+    // tool re-copies from ElevenLabs on a miss.
+    const recordingsBucket = new s3.Bucket(this, "RecordingsBucket", {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      lifecycleRules: [{ expiration: cdk.Duration.days(30) }],
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+
     // The MCP endpoint. Verifies Cognito access tokens in-Lambda (no gateway
     // authorizer — see backend/src/handlers/mcp.ts) and serves every tool, so
     // it needs the union of the task-read, task-create and cancel envs.
@@ -449,9 +461,14 @@ export class CallPilotStack extends cdk.Stack {
         TWILIO_AUTH_TOKEN_PARAM: SECRET_PARAMS.TWILIO_AUTH_TOKEN,
         PLAN_FUNCTION_NAME: planFn.functionName,
         REPORT_FUNCTION_NAME: reportFn.functionName,
+        RECORDINGS_BUCKET: recordingsBucket.bucketName,
       },
     });
     grantSecrets(mcpFn, SECRET_PARAMS.ELEVENLABS_API_KEY, SECRET_PARAMS.TWILIO_AUTH_TOKEN);
+    // Read (presign + HeadObject, which needs ListBucket to 404 instead of 403)
+    // and put only — no delete/tagging/retention rights.
+    recordingsBucket.grantRead(mcpFn);
+    recordingsBucket.grantPut(mcpFn);
 
     // Cognito custom message trigger (Resend email delivery)
     const cognitoCustomMessageFn = makeFn("CognitoCustomMessageFn", "cognitoCustomMessage.ts", {

@@ -71,8 +71,11 @@ All tools operate as the authenticated user and reuse the shared backend lib —
   values (the lib overwrite semantics must not null unset fields).
 - **FR12** ⏳ `create_schedule` / **FR13** ⏳ `list_schedules` / **FR14** ⏳
   `delete_schedule` — mirror the HTTP handlers including the Pro gate.
-- Call audio is **out of scope for v1** (web deep link instead); v2 may add a
-  short-lived signed URL.
+- **FR16** ✅ `get_call_recording` — a 15-minute presigned S3 link to one
+  finished call's mp3. The mp3 is copied from ElevenLabs into a private
+  `RecordingsBucket` on first request (objects expire after 30 days) because
+  MCP access tokens can't use the web audio route. Added 2026-09 (v1 shipped
+  without audio).
 
 ### Frontend (PR 3)
 - **FR15** ⏳ A signed-in "Connect AI" page shows the MCP URL and per-client

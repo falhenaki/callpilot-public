@@ -14,6 +14,7 @@ import { isValidCron, nextCronRun } from "./cron";
 import { deleteSchedule, getSchedule, listSchedulesForUser, listTasksForUser, putSchedule } from "./ddb";
 import { isValidVoiceId, LANGUAGES, VOICES } from "./elevenlabs";
 import { normalizeBusinesses, validateTaskInput } from "../handlers/createTask";
+import { getRecordingLink, RECORDING_URL_TTL_SECS, RecordingNotReadyError } from "./recordings";
 import type { PhoneContext } from "./phone";
 import { createAndPlanTask, FeatureError, QuotaError } from "./taskCreation";
 import { getTaskBundle, TaskForbiddenError, TaskNotFoundError } from "./taskRead";
@@ -104,7 +105,7 @@ function taskStatusHint(status: Task["status"]): string {
 
 function formatCall(c: Call, i: number, includeTranscript: boolean): string {
   const dur = c.durationSecs ? `, ${c.durationSecs}s` : "";
-  let out = `${i + 1}. ${c.businessName} (${c.phoneNumber}) — ${c.status}${dur}`;
+  let out = `${i + 1}. ${c.businessName} (${c.phoneNumber}) — ${c.status}${dur} [call_id: ${c.callId}]`;
   if (c.error) out += `\n   Error: ${c.error}`;
   if (c.summary) out += `\n   Summary: ${c.summary}`;
   if (includeTranscript && c.transcript?.length) {
@@ -340,6 +341,39 @@ export function buildMcpServer(identity: AuthIdentity): McpServer {
           e instanceof TaskNotFoundError ||
           e instanceof TaskForbiddenError ||
           e instanceof CallNotFoundError
+        ) {
+          return errText(e.message);
+        }
+        throw e;
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_call_recording",
+    {
+      title: "Get a call's audio recording",
+      description:
+        "A short-lived download link (mp3) for one finished call of a task (call ids come " +
+        "from get_task). The link is valid for " + String(RECORDING_URL_TTL_SECS / 60) + " minutes " +
+        "and needs no auth header — fetch it with any HTTP client. Recordings exist only for " +
+        "calls that connected and ended; call this again to mint a fresh link after expiry.",
+      inputSchema: { task_id: z.string(), call_id: z.string() },
+    },
+    async (args) => {
+      try {
+        const link = await getRecordingLink(userId, args.task_id, args.call_id);
+        return text(
+          `Recording (mp3, ${Math.round(link.bytes / 1024)} KB): ${link.url}\n` +
+            `Link expires at ${link.expiresAt}. Download it before then, or call ` +
+            "get_call_recording again for a fresh link.",
+        );
+      } catch (e) {
+        if (
+          e instanceof TaskNotFoundError ||
+          e instanceof TaskForbiddenError ||
+          e instanceof CallNotFoundError ||
+          e instanceof RecordingNotReadyError
         ) {
           return errText(e.message);
         }
