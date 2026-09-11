@@ -13,35 +13,31 @@ const MAX_CALL_SECONDS = 600;
 const MIN_CALL_SECONDS = 20;
 
 /**
- * Pick the telephony path for a task's calls.
+ * Pick the telephony path for a task's calls: always the SIP trunk.
  *
- * Keypad presses only reach the far end over the SIP trunk (they are silently
- * dropped on Twilio Native — see internal notes), so a task the
- * planner expects to hit a phone menu is unnavigable on Twilio and must go over
- * the trunk.
+ * Keypad presses only reach the far end over the trunk. On Twilio Native
+ * `play_keypad_touch_tone` returns `play_dtmf_success` while the IVR sits
+ * unresponsive (A/B verified — see internal notes), so a
+ * menu-guarded number is simply unreachable there.
  *
- * The catch is that a SIP-trunk call cannot be hung up mid-flight — there is no
- * provider API for it — so the per-call budget stops being enforceable and the
- * call runs to the agent's own 600s cap. We therefore only take the trunk when
- * a full-length call is already affordable (comped, or budget >= the cap).
- * Otherwise we stay on Twilio and accept that the menu will defeat the agent,
- * because overspending a user's balance is the worse failure.
+ * This used to route on `plan.expectsPhoneMenu`, a per-task guess by the
+ * planner. The guess was wrong often enough to strand real calls on the path
+ * that cannot navigate a menu — clinics and small practices read as "direct
+ * line" and then answered with an IVR — so the guess is gone and everything
+ * takes the trunk.
+ *
+ * The trade-off: a trunk call has no provider hangup API (see `endLiveCall`),
+ * so neither `sweepCalls` nor the user's Cancel button can force-end one; it
+ * runs to the agent's own 600s cap. The agent's own `end_call` tool does work
+ * on the trunk (verified — internal notes), so an ordinary call
+ * still ends when the conversation does. What is lost is only the server-side
+ * backstop, and an unnavigable call was going to burn its budget anyway.
  */
-export function chooseProvider(task: Task, perCallSecs: number | undefined): TelephonyProvider {
-  if (!task.plan?.expectsPhoneMenu) return "twilio";
+export function chooseProvider(): TelephonyProvider {
   if (!sipTrunkAvailable()) {
     console.warn(
-      `launchTaskCalls: task ${task.taskId} expects a phone menu but no SIP trunk is ` +
-        "configured (ELEVENLABS_SIP_PHONE_NUMBER_ID); keypad presses will not reach the far end",
-    );
-    return "twilio";
-  }
-  const affordsFullCall = perCallSecs === undefined || perCallSecs >= MAX_CALL_SECONDS;
-  if (!affordsFullCall) {
-    console.warn(
-      `launchTaskCalls: task ${task.taskId} expects a phone menu but its per-call budget ` +
-        `(${perCallSecs}s) is under the ${MAX_CALL_SECONDS}s cap; staying on Twilio because a ` +
-        "SIP-trunk call cannot be ended early",
+      "launchTaskCalls: no SIP trunk configured (ELEVENLABS_SIP_PHONE_NUMBER_ID); falling " +
+        "back to Twilio, where keypad presses will not reach the far end",
     );
     return "twilio";
   }
@@ -50,9 +46,13 @@ export function chooseProvider(task: Task, perCallSecs: number | undefined): Tel
 
 /**
  * Place the outbound calls for a planned task. Gives each call a time budget
- * derived from the account's remaining minutes (the monitor ends calls that
- * exceed it), and advances the task to `calling` (or `failed`). Quota is charged
- * by actual duration when each call completes — not here.
+ * derived from the account's remaining minutes and advances the task to
+ * `calling` (or `failed`). Quota is charged by actual duration when each call
+ * completes — not here.
+ *
+ * `budgetSecs` is recorded for reporting, but on the SIP trunk it is advisory:
+ * `sweepCalls` has no way to hang up a trunk call, so the agent's 600s cap is
+ * the real ceiling. See `chooseProvider`.
  */
 export async function launchTaskCalls(task: Task): Promise<void> {
   if (!task.plan) throw new Error("launchTaskCalls: task has no plan");
@@ -78,7 +78,7 @@ export async function launchTaskCalls(task: Task): Promise<void> {
   const spendable = task.budgetSecs != null ? Math.min(remaining, task.budgetSecs) : remaining;
   const perCall = comped ? undefined : Math.min(MAX_CALL_SECONDS, Math.floor(spendable / pending.length));
   const startedAt = new Date().toISOString();
-  const provider = chooseProvider(task, perCall);
+  const provider = chooseProvider();
 
   let launched = 0;
   for (const call of pending) {

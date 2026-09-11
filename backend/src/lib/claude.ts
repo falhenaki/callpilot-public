@@ -255,13 +255,8 @@ const PLAN_SCHEMA = {
       description:
         "The agent's opening line when the call is answered. Must use {{business_name}} wherever the business name belongs.",
     },
-    expectsPhoneMenu: {
-      type: "boolean",
-      description:
-        "True if the recipient is likely to answer with an automated phone menu the agent must press keypad digits to get through — government offices and agencies, hospitals and clinics, utilities, banks, insurers, airlines, car rental, telecoms, large chains and any main switchboard. False for a direct line: a small business, a restaurant, a local shop, a named individual, a mobile number, or a direct extension.",
-    },
   },
-  required: ["title", "objective", "questions", "agentPrompt", "firstMessage", "expectsPhoneMenu"],
+  required: ["title", "objective", "questions", "agentPrompt", "firstMessage"],
 } as const;
 
 const PLANNER_SYSTEM = `You are the call planner for CallPilot, a service that makes phone calls on behalf of users who would rather not call themselves. The recipient may be a BUSINESS (quotes, bookings, negotiations, questions) or a PERSONAL CONTACT (a friend or family member — to pass along a message, arrange plans, or check in). Support both naturally; match the tone to the recipient (warm and casual for a friend, courteous and professional for a business).
@@ -331,8 +326,7 @@ Wrap-up:
 The firstMessage must be ONLY a brief greeting that confirms a real person is on the line — e.g. "Hi, is this {{business_name}}?" or "Hello?" — a few words, with NO reason for the call. The agent waits for a human response before explaining anything (see OPENING THE CALL above). Never put the reason for calling in the firstMessage.
 
 Questions should be concrete and answerable on a phone call. 3-7 is plenty.
-
-Set expectsPhoneMenu from the RECIPIENT, not from the task: true when the number is likely to answer with an automated menu the agent has to press its way through (government offices and agencies, hospitals and clinics, utilities, banks, insurers, airlines, car rental, telecoms, large chains, any main switchboard or hotline), false for a direct line (a small business, restaurant, local shop, a named individual, a mobile number, a direct extension). It selects the telephony path that can actually deliver keypad tones, so getting it wrong makes a menu-guarded number unreachable — when a recipient could plausibly go either way, prefer true.`;
+`;
 
 export interface Customer {
   name?: string;

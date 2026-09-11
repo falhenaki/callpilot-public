@@ -218,10 +218,14 @@ export class HangupUnsupportedError extends Error {}
  * Only Twilio calls can be ended: ElevenLabs exposes no API to terminate a
  * conversation (remote control over the monitoring socket is enterprise-only),
  * and the SIP trunk returns a SIP call id rather than a Telnyx call-control id,
- * so there is nothing to hang up against. Rather than let a Twilio hangup 404
- * and be swallowed as success — which would silently stop enforcing budgets —
- * this throws, and `launchTaskCalls` refuses to route a budget-limited call over
- * the SIP trunk in the first place.
+ * so there is nothing to hang up against. Telnyx's hangup API only accepts a
+ * call-control id, which a plain SIP trunk connection never produces.
+ *
+ * Since every call now takes the trunk (see `chooseProvider`), this throws on
+ * the normal path: both the budget sweeper and the user's Cancel button must
+ * handle `HangupUnsupportedError` and let the call run to the agent's 600s cap.
+ * Throwing is still right — a silent no-op would look like a successful hangup.
+ * The agent's own `end_call` tool is unaffected and ends trunk calls normally.
  */
 export async function endLiveCall(
   callSid: string,

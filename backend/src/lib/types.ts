@@ -22,12 +22,6 @@ export interface CallPlan {
   agentPrompt: string;
   /** Opening line for the call. Contains a {{business_name}} placeholder. */
   firstMessage: string;
-  /**
-   * True when the recipient is likely to answer with an automated phone menu
-   * the agent must key its way through. Such calls are routed over the SIP
-   * trunk, the only path where keypad presses actually reach the far end.
-   */
-  expectsPhoneMenu?: boolean;
 }
 
 /**
