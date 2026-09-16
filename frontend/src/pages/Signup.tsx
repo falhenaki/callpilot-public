@@ -15,6 +15,17 @@ import { cn } from "@/lib/utils";
 /** Progress rail labels, in order. */
 const STEPS: StringKey[] = ["signup.step1", "signup.step2", "signup.step3"];
 
+// Mirrors the Cognito user pool's password policy (infra/lib/callpilot-stack.ts) so
+// a password that can never pass isn't sent over the network only to bounce back
+// as an opaque 400 from Cognito's SignUp call.
+function passwordPolicyError(pw: string): string | null {
+  if (pw.length < 8) return "Password must be at least 8 characters";
+  if (!/[a-z]/.test(pw)) return "Password must include a lowercase letter";
+  if (!/[A-Z]/.test(pw)) return "Password must include an uppercase letter";
+  if (!/[0-9]/.test(pw)) return "Password must include a number";
+  return null;
+}
+
 export default function Signup() {
   const { signIn } = useAuth();
   const navigate = useNavigate();
@@ -32,6 +43,11 @@ export default function Signup() {
     setError(null);
     if (!name.trim()) {
       setError(t("signup.nameRequired"));
+      return;
+    }
+    const pwError = passwordPolicyError(password);
+    if (pwError) {
+      setError(pwError);
       return;
     }
     setBusy(true);
