@@ -97,6 +97,21 @@ describe("getRecordingLink", () => {
     );
   });
 
+  it("signs an inline link for the web player", async () => {
+    getCallsForTask.mockResolvedValue([call({})]);
+    s3Send.mockResolvedValueOnce({ ContentLength: 4096 });
+
+    await getRecordingLink(USER, TASK.taskId, "call-1", "inline");
+
+    expect(getSignedUrl).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        input: expect.objectContaining({ ResponseContentDisposition: 'inline; filename="call-call-1.mp3"' }),
+      }),
+      { expiresIn: 15 * 60 },
+    );
+  });
+
   it("propagates a non-404 S3 error instead of treating it as a miss", async () => {
     getCallsForTask.mockResolvedValue([call({})]);
     s3Send.mockRejectedValueOnce(

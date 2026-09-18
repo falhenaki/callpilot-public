@@ -337,11 +337,30 @@ export class CallPilotStack extends cdk.Stack {
     });
     grantSecrets(intakeFn, SECRET_PARAMS.ANTHROPIC_API_KEY);
 
-    // Streams a call's recording from ElevenLabs to the owner.
+    // Private cache of call recordings copied from ElevenLabs. Both the web
+    // player and the MCP get_call_recording tool hand out presigned URLs into
+    // it: MCP access tokens can't pass the web routes' authorizer, and a Lambda
+    // response (6 MB cap) can't carry a long call's mp3. Objects age out; a
+    // miss re-copies from ElevenLabs.
+    const recordingsBucket = new s3.Bucket(this, "RecordingsBucket", {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      lifecycleRules: [{ expiration: cdk.Duration.days(30) }],
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+
+    // Presigned link to a call's recording for the owner (copies it into the
+    // recordings bucket on first listen).
     const getCallAudioFn = makeFn("GetCallAudioFn", "getCallAudio.ts", {
-      environment: { ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.ELEVENLABS_API_KEY },
+      environment: {
+        ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.ELEVENLABS_API_KEY,
+        RECORDINGS_BUCKET: recordingsBucket.bucketName,
+      },
     });
     grantSecrets(getCallAudioFn, SECRET_PARAMS.ELEVENLABS_API_KEY);
+    recordingsBucket.grantRead(getCallAudioFn);
+    recordingsBucket.grantPut(getCallAudioFn);
 
     // Cancel an in-progress call (manual hang up).
     const cancelCallFn = makeFn("CancelCallFn", "cancelCall.ts", {
@@ -435,18 +454,6 @@ export class CallPilotStack extends cdk.Stack {
         resources: [userPool.userPoolArn],
       }),
     );
-
-    // Private cache of call recordings copied from ElevenLabs, so the MCP
-    // get_call_recording tool can hand agents a presigned URL (MCP access
-    // tokens can't pass the web routes' authorizer). Objects age out; the
-    // tool re-copies from ElevenLabs on a miss.
-    const recordingsBucket = new s3.Bucket(this, "RecordingsBucket", {
-      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
-      encryption: s3.BucketEncryption.S3_MANAGED,
-      enforceSSL: true,
-      lifecycleRules: [{ expiration: cdk.Duration.days(30) }],
-      removalPolicy: cdk.RemovalPolicy.RETAIN,
-    });
 
     // The MCP endpoint. Verifies Cognito access tokens in-Lambda (no gateway
     // authorizer — see backend/src/handlers/mcp.ts) and serves every tool, so

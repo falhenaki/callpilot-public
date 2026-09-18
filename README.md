@@ -28,7 +28,7 @@ API Gateway (HTTP API)  ──[JWT authorizer on all /me, /tasks, /schedules, /b
         │        (checks the minute balance)                          │
         ├── GET  /tasks ──────────────────► listTasks (scoped to the user)   └──► ElevenLabs Agents
         ├── GET  /tasks/{taskId} ─────────► getTask (also reconciles in-flight calls)   │
-        ├── GET  /tasks/{taskId}/calls/{callId}/audio ──► getCallAudio (recording)     ▼
+        ├── GET  /tasks/{taskId}/calls/{callId}/audio ──► getCallAudio (mp3 link)      ▼
         ├── POST /tasks/{taskId}/calls/{callId}/cancel ─► cancelCall (hang up)
         │                                                        Twilio │ SIP trunk ──► 📞
         ├── POST /schedules ──────────────► createSchedule (one-off or cron; Pro+)

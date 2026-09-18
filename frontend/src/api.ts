@@ -100,18 +100,11 @@ export const api = {
   deleteSchedule: (scheduleId: string) =>
     request<{ ok: boolean }>(`/schedules/${scheduleId}`, { method: "DELETE" }),
 
-  // Returns an object URL for a call's recording (authenticated fetch → blob).
-  callAudioUrl: async (taskId: string, callId: string): Promise<string> => {
-    const token = await getIdToken();
-    const res = await fetch(`${API_URL}/tasks/${taskId}/calls/${callId}/audio`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as { error?: string } | null;
-      throw new ApiError(body?.error ?? `Request failed (${res.status})`, res.status);
-    }
-    return URL.createObjectURL(await res.blob());
-  },
+  // Returns a short-lived presigned URL for a call's recording, playable as an
+  // <audio src>. The API can't return the mp3 itself: a Lambda response is
+  // capped at 6 MB, which a long call's recording exceeds.
+  callAudioUrl: async (taskId: string, callId: string): Promise<string> =>
+    (await request<{ url: string }>(`/tasks/${taskId}/calls/${callId}/audio`)).url,
 
   // Billing
   checkout: (tier: string) =>

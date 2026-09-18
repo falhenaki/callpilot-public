@@ -55,16 +55,21 @@ async function headObject(key: string): Promise<number | null> {
 
 /**
  * Owner-checked, short-lived download link for a finished call's recording,
- * used by the MCP get_call_recording tool. MCP access tokens can't pass the
- * web routes' gateway authorizer, so instead of pointing agents at
- * GET /tasks/{taskId}/calls/{callId}/audio we copy the mp3 from ElevenLabs
- * into a private bucket (once) and hand back a presigned S3 URL. Callers need
- * the ElevenLabs key param and RECORDINGS_BUCKET in their environment.
+ * used by the MCP get_call_recording tool and the web player
+ * (GET /tasks/{taskId}/calls/{callId}/audio). We copy the mp3 from ElevenLabs
+ * into a private bucket (once) and hand back a presigned S3 URL: MCP access
+ * tokens can't pass the web routes' gateway authorizer, and the bytes can't
+ * ride back in a Lambda response either — that is capped at 6 MB, which
+ * base64 of a few minutes of mp3 exceeds (see internal notes).
+ * Callers need the ElevenLabs key param and RECORDINGS_BUCKET in their environment.
+ *
+ * `disposition` "inline" is for an <audio src>; "attachment" names a download.
  */
 export async function getRecordingLink(
   userId: string,
   taskId: string,
   callId: string,
+  disposition: "attachment" | "inline" = "attachment",
 ): Promise<RecordingLink> {
   const task = await getTask(taskId);
   if (!task) throw new TaskNotFoundError("Task not found");
@@ -108,7 +113,7 @@ export async function getRecordingLink(
       Bucket: bucket(),
       Key: key,
       ResponseContentType: "audio/mpeg",
-      ResponseContentDisposition: `attachment; filename="call-${callId}.mp3"`,
+      ResponseContentDisposition: `${disposition}; filename="call-${callId}.mp3"`,
     }),
     { expiresIn: RECORDING_URL_TTL_SECS },
   );
