@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "test": "vitest run",
     "synth": "cdk synth",
     "deploy": "cdk deploy --require-approval never",
     "destroy": "cdk destroy"
@@ -18,6 +19,7 @@
     "aws-cdk": "^2.170.0",
     "esbuild": "^0.24.0",
     "ts-node": "^10.9.2",
-    "typescript": "^5.7.0"
+    "typescript": "^5.7.0",
+    "vitest": "^3.2.7"
   }
 }

@@ -13,6 +13,6 @@
     "typecheck": "node scripts/check-transcript-sync.mjs && npm -w backend run typecheck && npm -w infra run typecheck && npm -w frontend run typecheck",
     "synth": "npm -w infra run synth",
     "deploy": "npm -w infra run deploy",
-    "test": "npm -w backend run test"
+    "test": "npm -w backend run test && npm -w infra run test"
   }
 }

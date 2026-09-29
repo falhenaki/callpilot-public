@@ -3,6 +3,15 @@
 // defined. Alarms publish to the shared "ops-alerts" SNS topic (OpsStack in
 // the ops repo), whose triage Lambda files deduped GitHub issues.
 //
+// Modes: `prelaunch` (the default) is the cheap shape for a project with no
+// real users yet — ONE account-wide `<project>-All-errors` alarm on the
+// undimensioned AWS/Lambda Errors metric (each project has its own account, so
+// that aggregate is "any function in this project errored"), plus every DLQ
+// alarm and every `extraLogAlarms` entry. Per-function errors / throttles /
+// log-errors / liveness / anomaly alarms are `live` only. Log groups are kept
+// in both modes so flipping to `live` never trips the caveat below and
+// prelaunch never deletes (then orphans) a function's logs.
+//
 // Caveat: the log-pattern block CREATES the function's log group as a CFN
 // resource (so it deploys on a fresh account). If the function ever ran while
 // `logErrorPattern: false` — or before this construct existed — Lambda has
@@ -49,6 +58,10 @@ export interface MonitoredFn {
   businessMetric?: boolean;
 }
 
+/** `prelaunch`: one account-wide errors alarm + DLQs + extraLogAlarms.
+ *  `live`: the full per-function alarm set. */
+export type OpsMonitoringMode = "prelaunch" | "live";
+
 export interface OpsMonitoringProps {
   /** Short project slug used in alarm names, e.g. "submitbox". */
   project: string;
@@ -65,11 +78,17 @@ export interface OpsMonitoringProps {
    *  throttles never fire there, so the alarm is pure per-alarm cost. Errors,
    *  log-errors, dlq and liveness are unaffected. */
   throttleAlarms?: boolean;
+  /** Default "prelaunch". Set "live" at launch for per-function alarms. */
+  mode?: OpsMonitoringMode;
 }
 
 export class OpsMonitoring extends Construct {
+  readonly mode: OpsMonitoringMode;
+
   constructor(scope: Construct, id: string, props: OpsMonitoringProps) {
     super(scope, id);
+    this.mode = props.mode ?? "prelaunch";
+    const live = this.mode === "live";
 
     const stack = cdk.Stack.of(this);
     const topic = sns.Topic.fromTopicArn(
@@ -83,24 +102,44 @@ export class OpsMonitoring extends Construct {
     const describe = (fn: string, kind: string, logGroup?: string) =>
       JSON.stringify({ project: props.project, repo: props.repo, fn, kind, logGroup });
 
+    if (!live) {
+      // No dimensions: Lambda's account+region aggregate across every function.
+      new cloudwatch.Alarm(this, "AllErrors", {
+        alarmName: `${props.project}-All-errors`,
+        alarmDescription: describe("All", "errors", ""),
+        metric: new cloudwatch.Metric({
+          namespace: "AWS/Lambda",
+          metricName: "Errors",
+          period: cdk.Duration.minutes(5),
+          statistic: "Sum",
+        }),
+        threshold: 1,
+        evaluationPeriods: 1,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      }).addAlarmAction(alert);
+    }
+
     for (const m of props.functions) {
       const logGroupName = `/aws/lambda/${m.fn.functionName}`;
       const threshold = m.errorsPerPeriod ?? 1;
 
-      new cloudwatch.Alarm(this, `${m.name}Errors`, {
-        alarmName: `${props.project}-${m.name}-errors`,
-        alarmDescription: describe(m.name, "errors", logGroupName),
-        metric: m.fn.metricErrors({ period: cdk.Duration.minutes(5), statistic: "Sum" }),
-        threshold,
-        evaluationPeriods: 2,
-        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
-        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
-      }).addAlarmAction(alert);
+      if (live) {
+        new cloudwatch.Alarm(this, `${m.name}Errors`, {
+          alarmName: `${props.project}-${m.name}-errors`,
+          alarmDescription: describe(m.name, "errors", logGroupName),
+          metric: m.fn.metricErrors({ period: cdk.Duration.minutes(5), statistic: "Sum" }),
+          threshold,
+          evaluationPeriods: 2,
+          comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+          treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+        }).addAlarmAction(alert);
+      }
 
       // Sustained throttling still alarms in ~10 min; a single burst on the
       // every-minute schedulers (EventBridge retries those deliveries) no
       // longer files a bug issue. Matches ops-monitoring v2.1 upstream.
-      if (props.throttleAlarms ?? true) {
+      if (live && (props.throttleAlarms ?? true)) {
         new cloudwatch.Alarm(this, `${m.name}Throttles`, {
           alarmName: `${props.project}-${m.name}-throttles`,
           alarmDescription: describe(m.name, "throttles", logGroupName),
@@ -127,7 +166,7 @@ export class OpsMonitoring extends Construct {
             })
           : undefined;
 
-      if (pattern !== false && logGroup) {
+      if (live && pattern !== false && logGroup) {
         const filter = new logs.MetricFilter(this, `${m.name}LogErrors`, {
           logGroup,
           filterPattern: logs.FilterPattern.literal(pattern),
@@ -184,7 +223,7 @@ export class OpsMonitoring extends Construct {
       // A1 — liveness: a scheduled function that STOPS running emits no errors,
       // so error alarms stay silent. Alarm if Invocations < 1 over a window of
       // ~3 expected intervals. treatMissingData BREACHING: no data == not running.
-      if (m.scheduleRatePerHour && m.scheduleRatePerHour > 0) {
+      if (live && m.scheduleRatePerHour && m.scheduleRatePerHour > 0) {
         const intervalMin = 60 / m.scheduleRatePerHour;
         const windowMin = Math.max(15, Math.ceil(intervalMin * 3));
         new cloudwatch.Alarm(this, `${m.name}Liveness`, {
@@ -200,7 +239,7 @@ export class OpsMonitoring extends Construct {
 
       // A3 — business-volume anomaly: ML band on invocation rate. Wide (no
       // alarms) until enough history accrues, then fires on sharp drop/spike.
-      if (m.businessMetric) {
+      if (live && m.businessMetric) {
         const invocations = m.fn.metricInvocations({ period: cdk.Duration.hours(1), statistic: "Sum" });
         const anomaly = new cloudwatch.CfnAnomalyDetector(this, `${m.name}AnomalyDetector`, {
           namespace: "AWS/Lambda",

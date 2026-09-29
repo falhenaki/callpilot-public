@@ -556,10 +556,10 @@ export class CallPilotStack extends cdk.Stack {
       new snsSubs.LambdaSubscription(budgetAlertFn, { deadLetterQueue: budgetAlertDlq }),
     );
 
-    // Monthly cost tripwire. This is an ACCOUNT-wide budget (123456789012 is
-    // shared with the rest of the fleet) and it only sees AWS spend — the
-    // Anthropic, ElevenLabs and Twilio bills are outside AWS entirely, which is
-    // why the intake-rate alarm below exists as the fast proxy for those.
+    // Monthly cost tripwire. This is an ACCOUNT-wide budget (123456789012, which
+    // hosts only callpilot) and it only sees AWS spend — the Anthropic,
+    // ElevenLabs and Twilio bills are outside AWS entirely, which is why the
+    // (live-mode) intake-rate alarm below exists as the fast proxy for those.
     // Credits and refunds are excluded so the tripwire tracks real usage rather
     // than what is left after promotional credit is applied.
     const thresholds = [50, 80, 100].map((threshold) => ({
@@ -601,28 +601,6 @@ export class CallPilotStack extends cdk.Stack {
     if (budgetTopicPolicy.policyDependable) {
       budget.node.addDependency(budgetTopicPolicy.policyDependable);
     }
-
-    // Cost data lags hours behind reality, so the budget alone can't catch a
-    // scripted abuser mid-run. Invocation rate on the public /intake endpoint
-    // is the same signal available in minutes.
-    const intakeLogGroup = `/aws/lambda/${intakeFn.functionName}`;
-    new cloudwatch.Alarm(this, "IntakeRateAlarm", {
-      alarmName: `${OPS_PROJECT}-IntakeFn-invocation-rate`,
-      alarmDescription: JSON.stringify({
-        project: OPS_PROJECT,
-        repo: OPS_REPO,
-        fn: "IntakeFn",
-        kind: "invocation-rate",
-        logGroup: intakeLogGroup,
-      }),
-      metric: intakeFn.metricInvocations({ period: cdk.Duration.hours(1), statistic: "Sum" }),
-      threshold: INTAKE_INVOCATIONS_PER_HOUR,
-      evaluationPeriods: 1,
-      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
-      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
-    }).addAlarmAction(
-      new cwactions.SnsAction(sns.Topic.fromTopicArn(this, "OpsAlertsTopic", opsAlertsTopicArn)),
-    );
 
     // Every-minute scheduled functions tolerate a couple of transient errors
     // per period so a single blip doesn't open a bug issue.
@@ -671,7 +649,9 @@ export class CallPilotStack extends cdk.Stack {
       table.grantReadWriteData(fn);
     }
 
-    new OpsMonitoring(this, "Ops", {
+    // Default mode is "prelaunch" (one account-wide errors alarm + DLQs +
+    // BillingWriteOffs); add `mode: "live"` at launch for the full set.
+    const ops = new OpsMonitoring(this, "Ops", {
       project: OPS_PROJECT,
       repo: OPS_REPO,
       // Node runtime: console.error / runtime invoke errors log an ERROR level.
@@ -682,6 +662,32 @@ export class CallPilotStack extends cdk.Stack {
       throttleAlarms: false,
       functions: allFns,
     });
+
+    // Cost data lags hours behind reality, so the budget alone can't catch a
+    // scripted abuser mid-run. Invocation rate on the public /intake endpoint
+    // is the same signal available in minutes. Live mode only, like the rest
+    // of the per-function alarms.
+    if (ops.mode === "live") {
+      const intakeLogGroup = `/aws/lambda/${intakeFn.functionName}`;
+      new cloudwatch.Alarm(this, "IntakeRateAlarm", {
+        alarmName: `${OPS_PROJECT}-IntakeFn-invocation-rate`,
+        alarmDescription: JSON.stringify({
+          project: OPS_PROJECT,
+          repo: OPS_REPO,
+          fn: "IntakeFn",
+          kind: "invocation-rate",
+          logGroup: intakeLogGroup,
+        }),
+        metric: intakeFn.metricInvocations({ period: cdk.Duration.hours(1), statistic: "Sum" }),
+        threshold: INTAKE_INVOCATIONS_PER_HOUR,
+        evaluationPeriods: 1,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      }).addAlarmAction(
+        new cwactions.SnsAction(sns.Topic.fromTopicArn(this, "OpsAlertsTopic", opsAlertsTopicArn)),
+      );
+    }
+
     planFn.grantInvoke(createTaskFn);
     planFn.grantInvoke(runSchedulesFn);
     reportFn.grantInvoke(webhookFn);
