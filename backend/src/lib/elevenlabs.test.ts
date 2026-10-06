@@ -2,11 +2,15 @@ import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   phoneNumberIdFor,
+  ProviderCapacityError,
   resolveVoiceForLanguage,
   sipTrunkAvailable,
+  startOutboundCall,
   verifyWebhookSignature,
   VOICES,
 } from "./elevenlabs";
+
+vi.mock("./secrets", () => ({ getElevenLabsApiKey: async () => "xi-key" }));
 
 const BRIAN = "gPPH6SLdL8XSX6GNJ40G"; // en
 const SARA = "AVxixRiQaPENWadYo6VD"; // ar
@@ -144,5 +148,45 @@ describe("verifyWebhookSignature", () => {
 
   it("rejects a signature of the wrong length without throwing", () => {
     expect(verifyWebhookSignature(body, `t=${now},v0=abc123`, secret)).toBe(false);
+  });
+});
+
+describe("startOutboundCall error classification", () => {
+  const DIAL = { toNumber: "+15550000000", prompt: "p", firstMessage: "hi", provider: "sip_trunk" as const };
+
+  beforeEach(() => {
+    vi.stubEnv("ELEVENLABS_AGENT_ID", "agent_1");
+    vi.stubEnv("ELEVENLABS_SIP_PHONE_NUMBER_ID", "pn_sip");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  const respond = (status: number, body: string) =>
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: status < 400, status, text: async () => body }));
+
+  // A rejection for want of a free line is re-queued by the dispatcher, so it
+  // must be told apart from a call that can never connect.
+  it.each([
+    [429, '{"detail":{"status":"too_many_concurrent_requests"}}'],
+    [429, "anything at all"],
+    [400, '{"detail":"Workspace concurrency limit reached"}'],
+    [200, '{"success":false,"message":"SIP 403 User channel limit exceeded D1"}'],
+  ])("treats %i %s as a capacity rejection", async (status, body) => {
+    respond(status, body);
+    await expect(startOutboundCall(DIAL)).rejects.toBeInstanceOf(ProviderCapacityError);
+  });
+
+  it.each([
+    [400, '{"detail":"Invalid phone number"}'],
+    [401, '{"detail":"Invalid API key"}'],
+    [200, '{"success":false,"message":"SIP 404 Not Found"}'],
+    [200, '{"success":true,"conversation_id":null}'],
+  ])("treats %i %s as a genuine failure", async (status, body) => {
+    respond(status, body);
+    const err = await startOutboundCall(DIAL).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(ProviderCapacityError);
   });
 });

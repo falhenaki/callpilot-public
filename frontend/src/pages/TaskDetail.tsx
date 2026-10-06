@@ -308,6 +308,10 @@ function CallCard({ call }: { call: Call }) {
       if (res.hangupUnsupported) {
         setCancelNote(t("taskDetail.cancelUnsupported"));
         setCancelling(false);
+      } else if (res.message) {
+        // The call was being dialled as we asked: nothing was cancelled, and the
+        // next poll shows it on the line with its own cancel button.
+        setCancelling(false);
       }
     } catch {
       setCancelling(false);
@@ -363,6 +367,22 @@ function CallCard({ call }: { call: Call }) {
             )}
           >
             {cancelling ? t("taskDetail.hangingUp") : t("taskDetail.cancelCall")}
+          </button>
+        </div>
+      )}
+
+      {call.status === "queued" && (
+        <div className="mt-3 flex items-center justify-between gap-3">
+          <span className="text-xs text-muted-foreground">{t("taskDetail.queued")}</span>
+          <button
+            onClick={cancelCall}
+            disabled={cancelling}
+            className={cn(
+              "shrink-0 rounded-lg border border-border/70 bg-card/50 px-3 py-1 text-xs font-medium transition-colors",
+              "hover:border-destructive/40 hover:text-destructive disabled:opacity-50",
+            )}
+          >
+            {t("taskDetail.removeFromQueue")}
           </button>
         </div>
       )}

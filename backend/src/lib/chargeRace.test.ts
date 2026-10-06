@@ -102,6 +102,8 @@ vi.mock("./ddb", () => ({
 // The webhook secret now comes from SSM at runtime, not the environment, so
 // stub the fetch rather than let the test reach for a real parameter.
 vi.mock("./secrets", () => ({ getElevenLabsWebhookSecret: async () => "whsec" }));
+// The webhook also drains the call queue; that is callQueue.test.ts's subject.
+vi.mock("./calls", () => ({ dispatchQueuedCalls: async () => 0 }));
 
 vi.mock("./elevenlabs", () => ({
   getConversation: h.getConversation,

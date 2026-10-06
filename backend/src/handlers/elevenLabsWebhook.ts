@@ -1,6 +1,7 @@
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from "aws-lambda";
 import { chargeCall, chargePendingMarker, getAccount } from "../lib/accounts";
+import { dispatchQueuedCalls } from "../lib/calls";
 import {
   findCallByConversationId,
   getCallsForTask,
@@ -15,6 +16,10 @@ import { hasSpeech, mapTranscript, type RawTranscriptTurn } from "../lib/transcr
 import { TERMINAL_CALL_STATUSES, type TranscriptTurn } from "../lib/types";
 
 const lambda = new LambdaClient({});
+
+// One ended call frees one slot. One attempt — good or bad — also fits the 15s
+// dial timeout inside this Lambda's 29s; two would not.
+const WEBHOOK_MAX_DIAL_ATTEMPTS = 1;
 
 interface PostCallWebhook {
   type: string;
@@ -105,6 +110,15 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
         Payload: JSON.stringify({ taskId: call.taskId }),
       }),
     );
+  }
+
+  // The call that just ended freed a slot (released by the update above), so
+  // dial whatever is next in the queue. Capped: this Lambda answers ElevenLabs
+  // within 29s, and the sweep picks up anything left within a minute.
+  try {
+    await dispatchQueuedCalls({ maxAttempts: WEBHOOK_MAX_DIAL_ATTEMPTS });
+  } catch (err) {
+    console.error("webhook: queue dispatch failed", err);
   }
 
   return json(200, { ok: true });

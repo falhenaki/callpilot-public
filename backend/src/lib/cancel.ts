@@ -1,5 +1,5 @@
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
-import { getCallsForTask, getTask, updateCall, updateTaskIfStatus } from "./ddb";
+import { getCallsForTask, getTask, updateCall, updateCallIfStatus, updateTaskIfStatus } from "./ddb";
 import { endLiveCall, HangupUnsupportedError } from "./elevenlabs";
 import { UserFacingError } from "./errors";
 import { TaskForbiddenError, TaskNotFoundError } from "./taskRead";
@@ -27,8 +27,8 @@ const HANGUP_UNSUPPORTED_MESSAGE =
   "the 10-minute cap.";
 
 /**
- * Owner-checked hang-up of an in-progress call, shared by the cancel HTTP
- * handler and the MCP cancel_call tool. If it was the task's last in-flight
+ * Owner-checked hang-up of an in-progress call (or removal of a queued one),
+ * shared by the cancel HTTP handler and the MCP cancel_call tool. If it was the task's last in-flight
  * call, advances the task to report generation. Callers need Twilio creds and
  * REPORT_FUNCTION_NAME in their environment.
  */
@@ -43,9 +43,27 @@ export async function cancelCallForUser(
 
   const call = (await getCallsForTask(taskId)).find((c) => c.callId === callId);
   if (!call) throw new CallNotFoundError("Call not found");
-  if (call.status !== "calling") return { ok: true, alreadyEnded: true };
+  if (call.status !== "calling" && call.status !== "queued") return { ok: true, alreadyEnded: true };
 
-  if (call.callSid) {
+  if (call.status === "queued") {
+    // Not dialled yet, so there is nothing to hang up — just take it out of the
+    // queue. Conditional: a dispatcher may be dialling it this very moment.
+    const removed = await updateCallIfStatus(taskId, callId, "queued", {
+      status: "failed",
+      error: "Cancelled by you.",
+    });
+    if (!removed) return { ok: true, message: "This call has just been dialled — cancel it again to end it." };
+  }
+
+  if (call.status === "calling" && !call.conversationId) {
+    // Claimed and being dialled this moment. Marking it cancelled now would free
+    // its slot while the dial still goes out, leaving a live call nobody tracks.
+    // Within seconds it either has a conversation id (and cancels normally) or
+    // has failed to dial.
+    return { ok: true, message: "This call is being dialled right now — try again in a moment." };
+  }
+
+  if (call.status === "calling" && call.callSid) {
     try {
       await endLiveCall(call.callSid, call.provider ?? "twilio");
     } catch (err) {
@@ -60,7 +78,9 @@ export async function cancelCallForUser(
       console.error(`cancelCall: hangup failed for ${callId}`, err);
     }
   }
-  await updateCall(taskId, callId, { status: "failed", error: "Cancelled by you." });
+  if (call.status === "calling") {
+    await updateCall(taskId, callId, { status: "failed", error: "Cancelled by you." });
+  }
 
   // If that was the last in-flight call, advance the task to its report.
   const fresh = await getCallsForTask(taskId);

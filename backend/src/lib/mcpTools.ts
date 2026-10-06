@@ -86,7 +86,14 @@ function voiceInputError(voiceId: string | undefined, language: string | undefin
   return null;
 }
 
-function taskStatusHint(status: Task["status"]): string {
+function taskStatusHint(status: Task["status"], queued = 0): string {
+  // Only so many calls can be on the line at once; the rest wait their turn.
+  if (status === "calling" && queued > 0) {
+    return (
+      `Calls are in progress; ${queued} ${queued === 1 ? "is" : "are"} queued for a free line and ` +
+      "will be dialed automatically. Check again in a few minutes."
+    );
+  }
   switch (status) {
     case "planning":
       return "The call plan is being written; dialing starts shortly. Check again in about a minute.";
@@ -254,7 +261,7 @@ export function buildMcpServer(identity: AuthIdentity): McpServer {
         const { task, calls, report } = await getTaskBundle(userId, args.task_id);
         const lines: string[] = [
           `Task: "${task.title}"`,
-          `Status: ${task.status} — ${taskStatusHint(task.status)}`,
+          `Status: ${task.status} — ${taskStatusHint(task.status, calls.filter((c) => c.status === "queued").length)}`,
         ];
         if (task.error) lines.push(`Error: ${task.error}`);
         if (calls.length) {
@@ -325,7 +332,8 @@ export function buildMcpServer(identity: AuthIdentity): McpServer {
     {
       title: "Cancel an in-progress call",
       description:
-        "Hang up one in-progress call of a task (call ids come from get_task). If it was the " +
+        "Hang up one in-progress call of a task, or drop a queued one before it is dialed (call " +
+        "ids come from get_task). If it was the " +
         "task's last live call, the report starts generating. A call placed over the SIP trunk " +
         "cannot be ended early; the tool says so and the call stays live.",
       inputSchema: { task_id: z.string(), call_id: z.string() },
@@ -334,7 +342,9 @@ export function buildMcpServer(identity: AuthIdentity): McpServer {
       try {
         const result = await cancelCallForUser(userId, args.task_id, args.call_id);
         if (result.alreadyEnded) return text("That call had already ended.");
-        if (result.hangupUnsupported) return errText(result.message ?? "The call could not be ended.");
+        if (result.hangupUnsupported || result.message) {
+          return errText(result.message ?? "The call could not be ended.");
+        }
         return text("Call cancelled.");
       } catch (e) {
         if (

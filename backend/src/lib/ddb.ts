@@ -9,7 +9,8 @@ import {
   ScanCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
-import type { Call, Report, Schedule, Task, TaskStatus } from "./types";
+import { TERMINAL_CALL_STATUSES } from "./types";
+import type { Call, CallStatus, Report, Schedule, Task, TaskStatus } from "./types";
 
 const TABLE_NAME = process.env.TABLE_NAME ?? "";
 /** Temporary escape hatch: sweep in-flight calls with the old full-table Scan. */
@@ -138,12 +139,20 @@ export async function listTasksForUser(userId: string): Promise<Task[]> {
  * so the budget monitor can Query for them instead of scanning the whole table.
  * The attributes are written while a call is "calling" and removed the moment it
  * leaves that state — see `activeCallKeys` / `updateCall`.
+ *
+ * The same index carries the dial queue under a second partition: a "queued"
+ * call sits in CALL_QUEUED, sorted by its `queueKey`, until it is dialled.
  */
 const CALL_ACTIVE_PK = "CALL_ACTIVE";
+const CALL_QUEUED_PK = "CALL_QUEUED";
 const ACTIVE_CALL_KEYS = ["GSI4PK", "GSI4SK"];
 
 function activeCallKeys(startedAt: string): Item {
   return { GSI4PK: CALL_ACTIVE_PK, GSI4SK: startedAt };
+}
+
+function queuedCallKeys(queueKey: string): Item {
+  return { GSI4PK: CALL_QUEUED_PK, GSI4SK: queueKey };
 }
 
 export async function putCall(call: Call): Promise<void> {
@@ -160,28 +169,119 @@ export async function putCall(call: Call): Promise<void> {
   );
 }
 
-export async function updateCall(
-  taskId: string,
-  callId: string,
-  attrs: Partial<Call> & { conversationId?: string },
-): Promise<void> {
+function callUpdate(taskId: string, callId: string, attrs: Partial<Call>) {
   const now = new Date().toISOString();
   const extra: Item = {};
   const remove: string[] = [];
   // Index calls by ElevenLabs conversation id so the webhook can find them.
   if (attrs.conversationId) extra.GSI2PK = `CONV#${attrs.conversationId}`;
-  // Join / leave the sparse in-flight index as the call's status changes, so it
-  // only ever holds live calls. `undefined` status = a non-status update, leave
-  // the current membership alone.
+  // Join / leave the sparse in-flight index (and the dial queue that shares it)
+  // as the call's status changes, so it only ever holds live and waiting calls.
+  // `undefined` status = a non-status update, leave the current membership alone.
   if (attrs.status === "calling") Object.assign(extra, activeCallKeys(attrs.startedAt ?? now));
-  else if (attrs.status) remove.push(...ACTIVE_CALL_KEYS);
-  await doc.send(
-    new UpdateCommand({
+  else if (attrs.status === "queued") {
+    if (!attrs.queueKey) throw new Error("updateCall: a queued call needs a queueKey");
+    Object.assign(extra, queuedCallKeys(attrs.queueKey));
+  } else if (attrs.status) remove.push(...ACTIVE_CALL_KEYS);
+  return {
+    TableName: TABLE_NAME,
+    Key: callKey(taskId, callId),
+    ...buildUpdate({ ...attrs, ...extra, updatedAt: now }, remove),
+  };
+}
+
+/**
+ * A call that reaches a terminal status gives its slot back here, on the one
+ * write every terminal path goes through (webhook, reconcile, sweep, cancel,
+ * failed dial), so no path can forget to. Releasing is idempotent, and a
+ * release that fails is recovered by the sweep's reaper.
+ */
+async function releaseSlotIfEnded(callId: string, status: CallStatus | undefined): Promise<void> {
+  if (!status || !TERMINAL_CALL_STATUSES.includes(status)) return;
+  try {
+    await releaseCallSlot(callId);
+  } catch (err) {
+    console.warn(`updateCall: slot release failed for ${callId}; the sweep will reap it`, err);
+  }
+}
+
+export async function updateCall(
+  taskId: string,
+  callId: string,
+  attrs: Partial<Call> & { conversationId?: string },
+): Promise<void> {
+  await doc.send(new UpdateCommand(callUpdate(taskId, callId, attrs)));
+  await releaseSlotIfEnded(callId, attrs.status);
+}
+
+/**
+ * Update a call only if it is currently in `expected` status. Returns false if
+ * the condition failed. This is the claim that keeps two dispatchers (or a
+ * dispatcher and a stale queue read) from dialling the same call twice.
+ */
+export async function updateCallIfStatus(
+  taskId: string,
+  callId: string,
+  expected: CallStatus,
+  attrs: Partial<Call>,
+): Promise<boolean> {
+  const upd = callUpdate(taskId, callId, attrs);
+  try {
+    await doc.send(
+      new UpdateCommand({
+        ...upd,
+        ConditionExpression: "#status = :expectedStatus",
+        ExpressionAttributeNames: { ...upd.ExpressionAttributeNames, "#status": "status" },
+        ExpressionAttributeValues: { ...upd.ExpressionAttributeValues, ":expectedStatus": expected },
+      }),
+    );
+  } catch (err) {
+    if (err instanceof Error && err.name === "ConditionalCheckFailedException") return false;
+    throw err;
+  }
+  await releaseSlotIfEnded(callId, attrs.status);
+  return true;
+}
+
+/**
+ * Fail a call that was claimed for dialling but never got a conversation id —
+ * its dispatcher died between the claim and the dial. Conditioned on the id
+ * still being absent so a dial that lands late is never overwritten.
+ */
+export async function failUndialledCall(taskId: string, callId: string, error: string): Promise<boolean> {
+  const upd = callUpdate(taskId, callId, { status: "failed", error });
+  try {
+    await doc.send(
+      new UpdateCommand({
+        ...upd,
+        ConditionExpression: "#status = :calling AND attribute_not_exists(conversationId)",
+        ExpressionAttributeNames: { ...upd.ExpressionAttributeNames, "#status": "status" },
+        ExpressionAttributeValues: { ...upd.ExpressionAttributeValues, ":calling": "calling" },
+      }),
+    );
+  } catch (err) {
+    if (err instanceof Error && err.name === "ConditionalCheckFailedException") return false;
+    throw err;
+  }
+  await releaseSlotIfEnded(callId, "failed");
+  return true;
+}
+
+/**
+ * The head of the dial queue, in dial order. One page only: a dispatcher can
+ * place at most `callConcurrencyCap()` calls per run, so it never needs more.
+ */
+export async function listQueuedCalls(limit: number): Promise<Call[]> {
+  const res = await doc.send(
+    new QueryCommand({
       TableName: TABLE_NAME,
-      Key: callKey(taskId, callId),
-      ...buildUpdate({ ...attrs, ...extra, updatedAt: now }, remove),
+      IndexName: "GSI4",
+      KeyConditionExpression: "GSI4PK = :pk",
+      ExpressionAttributeValues: { ":pk": CALL_QUEUED_PK },
+      Limit: limit,
     }),
   );
+  return (res.Items ?? []).map((i) => clean<Call>(i));
 }
 
 export async function getCallsForTask(taskId: string): Promise<Call[]> {
@@ -333,6 +433,101 @@ export async function findCallByConversationId(conversationId: string): Promise<
   );
   const item = res.Items?.[0];
   return item ? clean<Call>(item) : null;
+}
+
+// ── Call slots ───────────────────────────────────────────────────────────
+
+/**
+ * One item holds every in-flight call's slot: `holders` maps callId → the epoch
+ * ms it took the slot. The cap is enforced by the condition on the write that
+ * adds a holder, so concurrent launches cannot collectively exceed it. Keying
+ * by callId (rather than keeping a bare counter) makes release idempotent — two
+ * paths finishing the same call free one slot, not two — and lets the sweep see
+ * exactly which slots are leaked.
+ */
+const SLOTS_KEY = { PK: "CALL_SLOTS", SK: "META" };
+const DEFAULT_CALL_CONCURRENCY_CAP = 10;
+
+/** Max calls in flight at once, across every task and user. See CLAUDE.md → "Call queue". */
+export function callConcurrencyCap(): number {
+  const cap = Number(process.env.CALL_CONCURRENCY_CAP);
+  return Number.isInteger(cap) && cap > 0 ? cap : DEFAULT_CALL_CONCURRENCY_CAP;
+}
+
+/** Current slot holders (callId → epoch ms acquired), or null before the first call ever. */
+export async function getCallSlotHolders(): Promise<Record<string, number> | null> {
+  const res = await doc.send(
+    new GetCommand({ TableName: TABLE_NAME, Key: SLOTS_KEY, ConsistentRead: true }),
+  );
+  return res.Item ? ((res.Item.holders as Record<string, number> | undefined) ?? {}) : null;
+}
+
+export type SlotClaim =
+  /** This call now holds a slot. */
+  | "acquired"
+  /** This call already holds one — another dispatcher is dialling it. */
+  | "held"
+  /** The cap is reached. */
+  | "full";
+
+export async function acquireCallSlot(callId: string): Promise<SlotClaim> {
+  const cap = callConcurrencyCap();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await doc.send(
+        new UpdateCommand({
+          TableName: TABLE_NAME,
+          Key: SLOTS_KEY,
+          UpdateExpression: "SET holders.#id = :now",
+          ConditionExpression:
+            "attribute_exists(holders) AND size(holders) < :cap AND attribute_not_exists(holders.#id)",
+          ExpressionAttributeNames: { "#id": callId },
+          ExpressionAttributeValues: { ":now": Date.now(), ":cap": cap },
+        }),
+      );
+      return "acquired";
+    } catch (err) {
+      if (!(err instanceof Error) || err.name !== "ConditionalCheckFailedException") throw err;
+    }
+    const holders = await getCallSlotHolders();
+    if (holders) {
+      if (callId in holders) return "held";
+      if (Object.keys(holders).length >= cap) return "full";
+      continue; // a slot freed between the write and the read — try again
+    }
+    // First call ever: create the item, then take the slot.
+    try {
+      await doc.send(
+        new PutCommand({
+          TableName: TABLE_NAME,
+          Item: { ...SLOTS_KEY, type: "callSlots", holders: {} },
+          ConditionExpression: "attribute_not_exists(PK)",
+        }),
+      );
+    } catch (err) {
+      if (!(err instanceof Error) || err.name !== "ConditionalCheckFailedException") throw err;
+    }
+  }
+  return "full";
+}
+
+/** Give a call's slot back. Returns false if it held none (already released). */
+export async function releaseCallSlot(callId: string): Promise<boolean> {
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: SLOTS_KEY,
+        UpdateExpression: "REMOVE holders.#id",
+        ConditionExpression: "attribute_exists(holders.#id)",
+        ExpressionAttributeNames: { "#id": callId },
+      }),
+    );
+    return true;
+  } catch (err) {
+    if (err instanceof Error && err.name === "ConditionalCheckFailedException") return false;
+    throw err;
+  }
 }
 
 // ── Schedules ────────────────────────────────────────────────────────────

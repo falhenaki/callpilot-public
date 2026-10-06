@@ -10,6 +10,7 @@ const STYLES: Record<TaskStatus | CallStatus, { label: StringKey; kind: Kind }> 
   planning: { label: "status.planning", kind: "active" },
   ready: { label: "status.ready", kind: "idle" },
   pending: { label: "status.pending", kind: "idle" },
+  queued: { label: "status.queued", kind: "idle" },
   calling: { label: "status.calling", kind: "active" },
   generating_report: { label: "status.generating_report", kind: "active" },
   completed: { label: "status.completed", kind: "done" },

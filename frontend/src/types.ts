@@ -6,7 +6,7 @@ export type TaskStatus =
   | "completed"
   | "failed";
 
-export type CallStatus = "pending" | "calling" | "completed" | "failed";
+export type CallStatus = "pending" | "queued" | "calling" | "completed" | "failed";
 
 export interface CallPlan {
   title: string;

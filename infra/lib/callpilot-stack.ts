@@ -151,6 +151,9 @@ export class CallPilotStack extends cdk.Stack {
     // (DTMF is silently dropped on the Twilio native integration). Unset = every
     // call goes over Twilio and menu-guarded numbers stay unreachable.
     const elevenLabsSipPhoneNumberId = process.env.ELEVENLABS_SIP_PHONE_NUMBER_ID ?? "";
+    // Max calls in flight at once, across all tasks and users. Optional: unset
+    // (or empty) means the default of 10. See CLAUDE.md → "Call queue".
+    const callConcurrencyCap = process.env.CALL_CONCURRENCY_CAP || "10";
     const stripePriceStarter = requireEnv("STRIPE_PRICE_STARTER");
     const stripePricePro = requireEnv("STRIPE_PRICE_PRO");
     const stripePriceScale = requireEnv("STRIPE_PRICE_SCALE");
@@ -288,16 +291,25 @@ export class CallPilotStack extends cdk.Stack {
         environment: { TABLE_NAME: table.tableName, ...opts?.environment },
       });
 
+    // What a function needs to dial queued calls (lib/calls.ts
+    // `dispatchQueuedCalls`): planTask on launch, the post-call webhook when a
+    // call ends and frees a slot, and the sweep as the every-minute backstop.
+    // Each also needs REPORT_FUNCTION_NAME and the ElevenLabs API key grant.
+    const dialEnv = {
+      ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.ELEVENLABS_API_KEY,
+      ELEVENLABS_AGENT_ID: elevenLabsAgentId,
+      ELEVENLABS_PHONE_NUMBER_ID: elevenLabsPhoneNumberId,
+      ELEVENLABS_SIP_PHONE_NUMBER_ID: elevenLabsSipPhoneNumberId,
+      CALL_CONCURRENCY_CAP: callConcurrencyCap,
+    };
+
     // Claude-calling functions run async with generous timeouts.
     const planFn = makeFn("PlanTaskFn", "planTask.ts", {
       timeout: cdk.Duration.minutes(5),
       environment: {
         ANTHROPIC_API_KEY_PARAM: SECRET_PARAMS.ANTHROPIC_API_KEY,
         // planTask now auto-launches the calls after planning.
-        ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.ELEVENLABS_API_KEY,
-        ELEVENLABS_AGENT_ID: elevenLabsAgentId,
-        ELEVENLABS_PHONE_NUMBER_ID: elevenLabsPhoneNumberId,
-        ELEVENLABS_SIP_PHONE_NUMBER_ID: elevenLabsSipPhoneNumberId,
+        ...dialEnv,
       },
     });
     grantSecrets(planFn, SECRET_PARAMS.ANTHROPIC_API_KEY, SECRET_PARAMS.ELEVENLABS_API_KEY);
@@ -307,6 +319,8 @@ export class CallPilotStack extends cdk.Stack {
       environment: { ANTHROPIC_API_KEY_PARAM: SECRET_PARAMS.ANTHROPIC_API_KEY },
     });
     grantSecrets(reportFn, SECRET_PARAMS.ANTHROPIC_API_KEY);
+    // A task whose last queued call fails to dial goes straight to its report.
+    planFn.addEnvironment("REPORT_FUNCTION_NAME", reportFn.functionName);
 
     const createTaskFn = makeFn("CreateTaskFn", "createTask.ts", {
       environment: { PLAN_FUNCTION_NAME: planFn.functionName },
@@ -326,9 +340,11 @@ export class CallPilotStack extends cdk.Stack {
       environment: {
         ELEVENLABS_WEBHOOK_SECRET_PARAM: SECRET_PARAMS.ELEVENLABS_WEBHOOK_SECRET,
         REPORT_FUNCTION_NAME: reportFn.functionName,
+        // A finished call frees a slot; the webhook dials the next queued call.
+        ...dialEnv,
       },
     });
-    grantSecrets(webhookFn, SECRET_PARAMS.ELEVENLABS_WEBHOOK_SECRET);
+    grantSecrets(webhookFn, SECRET_PARAMS.ELEVENLABS_WEBHOOK_SECRET, SECRET_PARAMS.ELEVENLABS_API_KEY);
 
     // Conversational intake (Claude) — short, synchronous turns.
     const intakeFn = makeFn("IntakeFn", "intake.ts", {
@@ -373,6 +389,7 @@ export class CallPilotStack extends cdk.Stack {
     grantSecrets(cancelCallFn, SECRET_PARAMS.TWILIO_AUTH_TOKEN);
 
     // Budget monitor — ends calls that exceed their time budget (runs every minute).
+    // Also the backstop that drains the dial queue and reaps leaked call slots.
     // It Queries the sparse GSI4 index; set SWEEP_SCAN_FALLBACK=true for one
     // deploy to fall back to the old full-table Scan if live calls need catching.
     const sweepCallsFn = makeFn("SweepCallsFn", "sweepCalls.ts", {
@@ -380,7 +397,7 @@ export class CallPilotStack extends cdk.Stack {
       environment: {
         TWILIO_ACCOUNT_SID: twilioAccountSid,
         TWILIO_AUTH_TOKEN_PARAM: SECRET_PARAMS.TWILIO_AUTH_TOKEN,
-        ELEVENLABS_API_KEY_PARAM: SECRET_PARAMS.ELEVENLABS_API_KEY,
+        ...dialEnv,
         REPORT_FUNCTION_NAME: reportFn.functionName,
         SWEEP_SCAN_FALLBACK: process.env.SWEEP_SCAN_FALLBACK ?? "false",
       },
@@ -690,6 +707,7 @@ export class CallPilotStack extends cdk.Stack {
 
     planFn.grantInvoke(createTaskFn);
     planFn.grantInvoke(runSchedulesFn);
+    reportFn.grantInvoke(planFn);
     reportFn.grantInvoke(webhookFn);
     reportFn.grantInvoke(getTaskFn);
     reportFn.grantInvoke(sweepCallsFn);

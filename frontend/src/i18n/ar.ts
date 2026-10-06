@@ -100,6 +100,7 @@ export const ar: Messages = {
   "status.planning": "قيد التخطيط",
   "status.ready": "جاهزة للاتصال",
   "status.pending": "قيد الانتظار",
+  "status.queued": "في قائمة الانتظار",
   "status.calling": "على الهاتف",
   "status.generating_report": "جارٍ كتابة التقرير",
   "status.completed": "مكتملة",
@@ -477,6 +478,8 @@ export const ar: Messages = {
   "taskDetail.onTheCall": "المكالمة جارية — يظهر النص بعد انتهائها بلحظات.",
   "taskDetail.hangingUp": "جارٍ إنهاء المكالمة…",
   "taskDetail.cancelCall": "إلغاء المكالمة",
+  "taskDetail.queued": "في قائمة الانتظار — بانتظار خط متاح. سيتم الاتصال تلقائيًا.",
+  "taskDetail.removeFromQueue": "إزالة من قائمة الانتظار",
   "taskDetail.cancelUnsupported":
     "هذه المكالمة تمرّ عبر مسار SIP ولا يمكن إنهاؤها مبكرًا — ستتوقف تلقائيًا عند حدّ العشر دقائق.",
   "taskDetail.seconds": "{{count}} ث",

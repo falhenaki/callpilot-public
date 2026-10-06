@@ -6,7 +6,11 @@ export type TaskStatus =
   | "completed"
   | "failed";
 
-export type CallStatus = "pending" | "calling" | "completed" | "failed";
+/**
+ * `pending` = created, task not planned yet. `queued` = planned and waiting for
+ * a free line (see `dispatchQueuedCalls`). `calling` = dialled, holds a slot.
+ */
+export type CallStatus = "pending" | "queued" | "calling" | "completed" | "failed";
 
 export interface Business {
   name: string;
@@ -107,6 +111,12 @@ export interface Call {
   budgetSecs?: number;
   /** ISO timestamp the call was dialed (for elapsed-time monitoring). */
   startedAt?: string;
+  /** ISO timestamp the call joined the dial queue. */
+  queuedAt?: string;
+  /** Position in the dial queue (sorts ascending) — see `queueKey` in calls.ts. */
+  queueKey?: string;
+  /** Dials the provider turned away for lack of capacity; bounds the re-queueing. */
+  dialAttempts?: number;
   /** Set once the call's duration has been deducted from the account balance. */
   charged?: boolean;
   /** Seconds actually deducted (post-minimum), written with `charged` in one transaction. */

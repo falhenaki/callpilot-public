@@ -2,15 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cancelCallForUser } from "./cancel";
 import type { Call, Task } from "./types";
 
-const { getTask, getCallsForTask, updateCall, updateTaskIfStatus, lambdaSend } = vi.hoisted(() => ({
+const { getTask, getCallsForTask, updateCall, updateCallIfStatus, updateTaskIfStatus, lambdaSend } = vi.hoisted(() => ({
   getTask: vi.fn(),
   getCallsForTask: vi.fn(),
   updateCall: vi.fn(),
+  updateCallIfStatus: vi.fn(),
   updateTaskIfStatus: vi.fn(),
   lambdaSend: vi.fn(),
 }));
 
-vi.mock("./ddb", () => ({ getTask, getCallsForTask, updateCall, updateTaskIfStatus }));
+vi.mock("./ddb", () => ({ getTask, getCallsForTask, updateCall, updateCallIfStatus, updateTaskIfStatus }));
 // The Twilio auth token now comes from SSM at runtime, not the environment, so
 // stub the fetch rather than let the test reach for a real parameter.
 vi.mock("./secrets", () => ({ getTwilioAuthToken: async () => "tok" }));
@@ -33,6 +34,7 @@ function liveCall(over: Partial<Call>): Call {
     businessName: "Joe's Pizza",
     phoneNumber: "+14155551234",
     status: "calling",
+    conversationId: "conv-1",
     ...over,
   } as Call;
 }
@@ -124,5 +126,44 @@ describe("cancelCallForUser", () => {
     expect(result).toEqual({ ok: true, alreadyEnded: true });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(updateCall).not.toHaveBeenCalled();
+  });
+
+  it("takes a queued call out of the queue without hanging anything up", async () => {
+    updateCallIfStatus.mockResolvedValue(true);
+    const queued = liveCall({ status: "queued" });
+    // A sibling is still on the line, so the task must stay where it is.
+    getCallsForTask.mockResolvedValue([queued, liveCall({ callId: "call-2", callSid: "sip-2" })]);
+
+    const result = await cancelCallForUser(USER, TASK.taskId, queued.callId);
+
+    expect(result).toEqual({ ok: true });
+    expect(updateCallIfStatus).toHaveBeenCalledWith(TASK.taskId, queued.callId, "queued", {
+      status: "failed",
+      error: "Cancelled by you.",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(updateTaskIfStatus).not.toHaveBeenCalled();
+  });
+
+  it("does not mark a call cancelled when a dispatcher dialled it first", async () => {
+    updateCallIfStatus.mockResolvedValue(false);
+    getCallsForTask.mockResolvedValue([liveCall({ status: "queued" })]);
+
+    const result = await cancelCallForUser(USER, TASK.taskId, "call-1");
+
+    expect(result.message).toMatch(/just been dialled/);
+    expect(updateCall).not.toHaveBeenCalled();
+    expect(updateTaskIfStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses to cancel a call that is mid-dial, so its slot is not freed under a live call", async () => {
+    getCallsForTask.mockResolvedValue([liveCall({ conversationId: undefined })]);
+
+    const result = await cancelCallForUser(USER, TASK.taskId, "call-1");
+
+    expect(result.message).toMatch(/being dialled/);
+    expect(updateCall).not.toHaveBeenCalled();
+    expect(updateCallIfStatus).not.toHaveBeenCalled();
+    expect(updateTaskIfStatus).not.toHaveBeenCalled();
   });
 });

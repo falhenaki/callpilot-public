@@ -144,6 +144,29 @@ export interface OutboundCallResult {
 }
 
 /**
+ * Raised when the provider turns a dial away for lack of capacity (its
+ * concurrency / channel limit) rather than because of the call itself. The
+ * caller re-queues such a call instead of failing it.
+ */
+export class ProviderCapacityError extends Error {}
+
+// ElevenLabs' workspace concurrency limit and Telnyx's "403 User channel limit
+// exceeded" both surface through the outbound-call response. The exact wording
+// ElevenLabs relays is not documented, so this matches the family of phrases
+// rather than one string — see internal notes.
+const CAPACITY_PATTERN = /concurren|channel limit|too many (calls|requests)|rate.?limit|capacity/i;
+
+function outboundCallError(message: string, httpStatus?: number): Error {
+  return httpStatus === 429 || CAPACITY_PATTERN.test(message)
+    ? new ProviderCapacityError(message)
+    : new Error(message);
+}
+
+// Long enough for a slow dial, short enough that a hung request cannot hold a
+// slot (and the webhook Lambda that may be dispatching) hostage.
+const OUTBOUND_CALL_TIMEOUT_MS = 15_000;
+
+/**
  * Start an outbound call through ElevenLabs. Requires the agent to have prompt
  * + first-message overrides enabled in its Security settings.
  *
@@ -167,6 +190,7 @@ export async function startOutboundCall(opts: OutboundCallOptions): Promise<Outb
   const res = await fetch(`${BASE_URL}${path}`, {
     method: "POST",
     headers: { "xi-api-key": apiKey, "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(OUTBOUND_CALL_TIMEOUT_MS),
     body: JSON.stringify({
       agent_id: agentId,
       agent_phone_number_id: phoneNumberId,
@@ -186,7 +210,7 @@ export async function startOutboundCall(opts: OutboundCallOptions): Promise<Outb
 
   const text = await res.text();
   if (!res.ok) {
-    throw new Error(`ElevenLabs outbound call failed (${res.status}): ${text}`);
+    throw outboundCallError(`ElevenLabs outbound call failed (${res.status}): ${text}`, res.status);
   }
 
   const data = JSON.parse(text) as {
@@ -199,7 +223,7 @@ export async function startOutboundCall(opts: OutboundCallOptions): Promise<Outb
     sip_call_id?: string | null;
   };
   if (data.success === false || !data.conversation_id) {
-    throw new Error(`ElevenLabs outbound call rejected: ${data.message ?? text}`);
+    throw outboundCallError(`ElevenLabs outbound call rejected: ${data.message ?? text}`);
   }
   return {
     conversationId: data.conversation_id,

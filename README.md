@@ -47,7 +47,7 @@ API Gateway (HTTP API)  ──[JWT authorizer on all /me, /tasks, /schedules, /b
                                               │ (charges the call, then: all calls done?)
                                               └──async──► generateReport ── Claude (report)
 
-EventBridge (every minute) ──► sweepCalls   (ends over-budget calls, reconciles active tasks)
+EventBridge (every minute) ──► sweepCalls   (ends over-budget calls, reconciles active tasks, dials queued calls)
 EventBridge (every minute) ──► runSchedules (fires due schedules ──► planTask)
 ```
 
@@ -185,15 +185,15 @@ Both are CI gates: the deploy workflow runs `npm run typecheck` and then `npm te
 |---|---|---|---|
 | Account | `USER#<sub>` | `ACCOUNT` | `GSI2` (`STRIPE#<customerId>`) — Stripe webhook lookup |
 | Task | `TASK#<taskId>` | `META` | `GSI1` (`USER#<sub>`, `createdAt`) — list a user's tasks |
-| Call | `TASK#<taskId>` | `CALL#<callId>` | `GSI2` (`CONV#<conversationId>`) — ElevenLabs webhook lookup; `GSI4` (`CALL_ACTIVE`, `startedAt`) — sparse, in-flight calls only, for the budget sweep |
+| Call | `TASK#<taskId>` | `CALL#<callId>` | `GSI2` (`CONV#<conversationId>`) — ElevenLabs webhook lookup; `GSI4` — sparse: `CALL_ACTIVE` (by `startedAt`) while in flight, for the budget sweep; `CALL_QUEUED` (by `queueKey`) while waiting for a line |
 | Report | `TASK#<taskId>` | `REPORT` | — |
 | Schedule | `USER#<sub>` | `SCHED#<scheduleId>` | `GSI3` (`SCHED_DUE`, `nextRunAt`) — due schedules for the tick |
 | Promo code | `PROMO#<CODE>` | `META` | — |
 | Promo redemption | `PROMO#<CODE>` | `USER#<sub>` | — |
 
-Four GSIs: **GSI1** lists a user's tasks by recency, **GSI2** does both webhook lookups (Stripe customer → account, ElevenLabs conversation → call), **GSI3** finds active schedules whose next run is due, and **GSI4** is sparse — a call is written into it only while it is in flight and removed the moment it ends, so the every-minute budget sweep queries a handful of rows instead of scanning the table.
+Four GSIs: **GSI1** lists a user's tasks by recency, **GSI2** does both webhook lookups (Stripe customer → account, ElevenLabs conversation → call), **GSI3** finds active schedules whose next run is due, and **GSI4** is sparse — a call is written into it only while it is queued or in flight and removed the moment it ends, so the every-minute sweep and the dial queue query a handful of rows instead of scanning the table.
 
-Task lifecycle: `planning → calling → generating_report → completed` (or `failed`). Call lifecycle: `pending → calling → completed | failed` — there is no separate `canceled` status, so a call you hang up via `cancelCall` (or one the sweeper kills for exceeding its budget) ends as `failed`, or as `completed` if reconciliation finds it had already produced a conversation.
+Task lifecycle: `planning → calling → generating_report → completed` (or `failed`). Call lifecycle: `pending → queued → calling → completed | failed` (`queued` = waiting for one of the `CALL_CONCURRENCY_CAP` lines; a task stays `calling` while any of its calls is queued) — there is no separate `canceled` status, so a call you hang up via `cancelCall` (or one the sweeper kills for exceeding its budget) ends as `failed`, or as `completed` if reconciliation finds it had already produced a conversation.
 
 ## Plans & billing (call minutes)
 
@@ -211,7 +211,7 @@ Billing is **per second of call time**, not per call. Constants live in `backend
 
 - A **token** is 5 minutes (`TOKEN_SECONDS = 300`) — plans grant whole tokens.
 - Each call is charged `max(MIN_BILLABLE_SECONDS, actual seconds)` — a 2-minute minimum, so a 40-second call still counts as 2 minutes.
-- The balance is charged **when a call completes** (from the post-call webhook, or from reconciliation if the webhook never arrives) — never up front. `createTask` only checks that a balance exists; `launchTaskCalls` splits the remaining balance across the task's pending calls and gives each one a time budget the sweeper enforces.
+- The balance is charged **when a call completes** (from the post-call webhook, or from reconciliation if the webhook never arrives) — never up front. `createTask` only checks that a balance exists; each call is budgeted when it is actually dialled: the balance left at that moment, split across the task's calls that have yet to finish.
 - Redeeming a trial code puts the account on tier `trial` with the bundle the code was minted with; a second code stacks on top of any unused trial minutes rather than resetting usage.
 
 ## Telephony: Twilio vs SIP trunk
@@ -237,6 +237,6 @@ Auth is standard MCP OAuth: an unauthenticated request gets a `401` whose `WWW-A
 
 - **Stuck calls**: covered by the every-minute `sweepCalls` Lambda, which reconciles active tasks against the ElevenLabs conversation API — so a missing post-call webhook no longer strands a task in `calling`.
 - **SIP-trunk budgets aren't enforceable**: there is no hangup API for a trunk call, so a call on that path runs to the agent's 600s cap. `chooseProvider` only takes the trunk when that's affordable, and the sweeper logs loudly if it ever ends up unable to enforce a budget.
-- **Concurrency**: `launchTaskCalls` dials all businesses back-to-back; ElevenLabs/Twilio handle the parallel calls.
+- **Concurrency**: at most `CALL_CONCURRENCY_CAP` calls (default 10) are in flight at once across *all* tasks and users. `launchTaskCalls` queues every call; `dispatchQueuedCalls` dials them as slots free up — on launch, when a call ends (post-call webhook) and every minute (`sweepCalls`). The queue is ordered so one large task cannot starve another user's call. A call the provider still refuses for capacity is re-queued (up to 8 attempts) rather than failed. See `internal notes`.
 - The voice agent is instructed to identify itself as an AI when asked and never to commit to purchases/bookings unless the task explicitly authorizes it. Disclosure is forced automatically for destinations in the EU/EEA (`backend/src/lib/compliance.ts`) and cannot be stripped by a client. Check local regulations on automated/recorded calls for your region before real-world use.
 - Outbound-calling scripts in `scripts/` place **real calls** and refuse to run in CI or non-interactively without `--yes`.

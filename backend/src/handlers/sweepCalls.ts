@@ -4,6 +4,7 @@ import {
   listCallingCalls,
   listChargePendingCalls,
 } from "../lib/ddb";
+import { dispatchQueuedCalls, healCallQueue } from "../lib/calls";
 import { endLiveCall, HangupUnsupportedError } from "../lib/elevenlabs";
 import { chargePendingCalls, reconcileTask } from "../lib/sync";
 
@@ -11,11 +12,14 @@ import { chargePendingCalls, reconcileTask } from "../lib/sync";
 const GRACE_SECONDS = 10;
 
 /**
- * EventBridge-scheduled monitor (runs ~every minute). Three jobs:
+ * EventBridge-scheduled monitor (runs ~every minute). Four jobs:
  *  1. Hang up any in-progress call that has exceeded its time budget.
  *  2. Drive reconciliation for every active task — so completed, no-answer, and
  *     over-budget calls advance to a report even if no browser is polling.
- *  3. Charge calls whose deduction never settled, so a failed charge on a
+ *  3. Keep the dial queue moving: reap leaked call slots and dial queued calls
+ *     into whatever is free — the backstop for a call-ended webhook that never
+ *     arrived.
+ *  4. Charge calls whose deduction never settled, so a failed charge on a
  *     finished call is recovered instead of lost.
  */
 export async function handler(): Promise<void> {
@@ -62,7 +66,17 @@ export async function handler(): Promise<void> {
     }),
   );
 
-  // 3. Settle any charge that didn't land when its call finished.
+  // 3. Drain the dial queue. `calls` was read before reconciliation, so it is a
+  // superset of what is still live — the reaper only ever errs towards keeping
+  // a slot. Runs before the charge retries so a slow Scan cannot hold up dials.
+  try {
+    await healCallQueue(calls);
+    await dispatchQueuedCalls();
+  } catch (err) {
+    console.error("sweep: queue dispatch failed", err);
+  }
+
+  // 4. Settle any charge that didn't land when its call finished.
   const pending = await listChargePendingCalls();
   if (pending.length > 0) await chargePendingCalls(pending);
 }
