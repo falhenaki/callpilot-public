@@ -79,11 +79,7 @@ Starter checkout starts a **7-day free trial** (the card is collected but not ch
 Two kinds, both redeemed at **Billing → "Have a code?"** (`POST /billing/promo`):
 
 - **Admin comp code** — lives in SSM at `/callpilot/admin-promo-code` (see [Secrets](#secrets)). Comps an account outright (unlimited minutes, bypasses Stripe). A strong default is in `.env.example` — **change it to your own**. It's compared with a constant-time check and never returned to the client.
-- **Trial codes** — DynamoDB items minted out of band with `scripts/create-promo.mjs`, each granting a fixed bundle of minutes with a redemption cap and expiry. Redemption is transactional (one marker per redeemer), so a code can't be double-spent or over-redeemed. They only apply to accounts without an active plan.
-
-```sh
-AWS_PROFILE=callpilot node scripts/create-promo.mjs --code FRIEND-TRIAL --minutes 60 --max-uses 1
-```
+- **Trial codes** — DynamoDB items minted out of band by an operator script (not included), each granting a fixed bundle of minutes with a redemption cap and expiry. Redemption is transactional (one marker per redeemer), so a code can't be double-spent or over-redeemed. They only apply to accounts without an active plan.
 
 ## Setup
 
@@ -237,6 +233,6 @@ Auth is standard MCP OAuth: an unauthenticated request gets a `401` whose `WWW-A
 
 - **Stuck calls**: covered by the every-minute `sweepCalls` Lambda, which reconciles active tasks against the ElevenLabs conversation API — so a missing post-call webhook no longer strands a task in `calling`.
 - **SIP-trunk budgets aren't enforceable**: there is no hangup API for a trunk call, so a call on that path runs to the agent's 600s cap. `chooseProvider` only takes the trunk when that's affordable, and the sweeper logs loudly if it ever ends up unable to enforce a budget.
-- **Concurrency**: at most `CALL_CONCURRENCY_CAP` calls (default 10) are in flight at once across *all* tasks and users. `launchTaskCalls` queues every call; `dispatchQueuedCalls` dials them as slots free up — on launch, when a call ends (post-call webhook) and every minute (`sweepCalls`). The queue is ordered so one large task cannot starve another user's call. A call the provider still refuses for capacity is re-queued (up to 8 attempts) rather than failed. See `internal notes`.
+- **Concurrency**: at most `CALL_CONCURRENCY_CAP` calls (default 10) are in flight at once across *all* tasks and users. `launchTaskCalls` queues every call; `dispatchQueuedCalls` dials them as slots free up — on launch, when a call ends (post-call webhook) and every minute (`sweepCalls`). The queue is ordered so one large task cannot starve another user's call. A call the provider still refuses for capacity is re-queued (up to 8 attempts) rather than failed.
 - The voice agent is instructed to identify itself as an AI when asked and never to commit to purchases/bookings unless the task explicitly authorizes it. Disclosure is forced automatically for destinations in the EU/EEA (`backend/src/lib/compliance.ts`) and cannot be stripped by a client. Check local regulations on automated/recorded calls for your region before real-world use.
 - Outbound-calling scripts in `scripts/` place **real calls** and refuse to run in CI or non-interactively without `--yes`.

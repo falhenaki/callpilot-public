@@ -13,7 +13,7 @@ const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
 });
 
 /**
- * Trial promo codes are DDB items minted out-of-band (scripts/create-promo.mjs)
+ * Trial promo codes are DDB items minted out-of-band (by an operator)
  * and redeemed via POST /billing/promo. Each grants a fixed bundle of call
  * seconds to accounts that don't have a plan yet. Layout:
  *   PK PROMO#<CODE> / SK META           — the code itself (this shape)

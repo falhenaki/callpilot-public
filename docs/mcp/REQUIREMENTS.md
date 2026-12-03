@@ -121,4 +121,4 @@ All tools operate as the authenticated user and reuse the shared backend lib —
 Deploy history note: v1 landed as #19 (OAuth) + #22 (server+tools, replaces
 auto-closed #20) + #21 (Connect page), plus deploy fixes #24/#25 — per-route
 `RouteSettings` needs PascalCase keys AND an explicit Stage→Route CFN
-dependency (see `internal notes`).
+dependency .

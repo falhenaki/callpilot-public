@@ -28,7 +28,7 @@ function safeEqual(a: string, b: string): boolean {
  * POST /billing/promo — redeem a code. Two kinds:
  * - the admin comp code (SSM /callpilot/admin-promo-code, never returned to clients),
  *   which fully comps the account;
- * - trial promo codes (DDB items minted with scripts/create-promo.mjs), which
+ * - trial promo codes (DDB items minted out of band by an operator), which
  *   grant a limited bundle of call minutes to accounts without a plan.
  */
 export async function handler(

@@ -448,7 +448,7 @@ export async function findCallByConversationId(conversationId: string): Promise<
 const SLOTS_KEY = { PK: "CALL_SLOTS", SK: "META" };
 const DEFAULT_CALL_CONCURRENCY_CAP = 10;
 
-/** Max calls in flight at once, across every task and user. See CLAUDE.md → "Call queue". */
+/** Max calls in flight at once, across every task and user. */
 export function callConcurrencyCap(): number {
   const cap = Number(process.env.CALL_CONCURRENCY_CAP);
   return Number.isInteger(cap) && cap > 0 ? cap : DEFAULT_CALL_CONCURRENCY_CAP;

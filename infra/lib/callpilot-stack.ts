@@ -47,7 +47,7 @@ const LOCK_FILE = path.join(__dirname, "../../package-lock.json");
 const OPS_PROJECT = "callpilot";
 const OPS_REPO = "your-org/callpilot";
 
-// ── Cost guardrails (documented in CLAUDE.md — keep the two in sync) ──────
+// ── Cost guardrails ──────
 /** Monthly AWS cost tripwire for account 123456789012; alerts at 50/80/100%. */
 const MONTHLY_BUDGET_USD = 100;
 /** Physical budget name; also the AlarmName budget alerts are filed under. */
@@ -152,7 +152,7 @@ export class CallPilotStack extends cdk.Stack {
     // call goes over Twilio and menu-guarded numbers stay unreachable.
     const elevenLabsSipPhoneNumberId = process.env.ELEVENLABS_SIP_PHONE_NUMBER_ID ?? "";
     // Max calls in flight at once, across all tasks and users. Optional: unset
-    // (or empty) means the default of 10. See CLAUDE.md → "Call queue".
+    // (or empty) means the default of 10.
     const callConcurrencyCap = process.env.CALL_CONCURRENCY_CAP || "10";
     const stripePriceStarter = requireEnv("STRIPE_PRICE_STARTER");
     const stripePricePro = requireEnv("STRIPE_PRICE_PRO");

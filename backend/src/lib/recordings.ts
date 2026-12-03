@@ -60,7 +60,7 @@ async function headObject(key: string): Promise<number | null> {
  * into a private bucket (once) and hand back a presigned S3 URL: MCP access
  * tokens can't pass the web routes' gateway authorizer, and the bytes can't
  * ride back in a Lambda response either — that is capped at 6 MB, which
- * base64 of a few minutes of mp3 exceeds (see internal notes).
+ * base64 of a few minutes of mp3 exceeds.
  * Callers need the ElevenLabs key param and RECORDINGS_BUCKET in their environment.
  *
  * `disposition` "inline" is for an <audio src>; "attachment" names a download.

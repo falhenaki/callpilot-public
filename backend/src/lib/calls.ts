@@ -72,7 +72,7 @@ export function queueKey(enqueuedAtMs: number, positionInTask: number, callId: s
  *
  * Keypad presses only reach the far end over the trunk. On Twilio Native
  * `play_keypad_touch_tone` returns `play_dtmf_success` while the IVR sits
- * unresponsive (A/B verified — see internal notes), so a
+ * unresponsive (A/B verified), so a
  * menu-guarded number is simply unreachable there.
  *
  * This used to route on `plan.expectsPhoneMenu`, a per-task guess by the
@@ -84,7 +84,7 @@ export function queueKey(enqueuedAtMs: number, positionInTask: number, callId: s
  * The trade-off: a trunk call has no provider hangup API (see `endLiveCall`),
  * so neither `sweepCalls` nor the user's Cancel button can force-end one; it
  * runs to the agent's own 600s cap. The agent's own `end_call` tool does work
- * on the trunk (verified — internal notes), so an ordinary call
+ * on the trunk (verified), so an ordinary call
  * still ends when the conversation does. What is lost is only the server-side
  * backstop, and an unnavigable call was going to burn its budget anyway.
  */

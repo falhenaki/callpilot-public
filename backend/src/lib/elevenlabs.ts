@@ -96,8 +96,7 @@ export function languageLabel(code: string): string {
  * number users see. `sip_trunk` is the Telnyx trunk, which exists for one
  * reason: **DTMF only works there.** On Twilio Native, keypad presses never
  * reach the far end — `play_keypad_touch_tone` returns `play_dtmf_success`
- * while the IVR sits unresponsive (A/B verified 2026-08-17; see
- * internal notes). ElevenLabs' own docs say out-of-band DTMF
+ * while the IVR sits unresponsive (A/B verified 2026-08-17). ElevenLabs' own docs say out-of-band DTMF
  * "will be ignored for Twilio Native integration calls", and the in-band
  * fallback produces no audible tones either, so a phone menu is unnavigable
  * on Twilio at any setting.
@@ -153,7 +152,7 @@ export class ProviderCapacityError extends Error {}
 // ElevenLabs' workspace concurrency limit and Telnyx's "403 User channel limit
 // exceeded" both surface through the outbound-call response. The exact wording
 // ElevenLabs relays is not documented, so this matches the family of phrases
-// rather than one string — see internal notes.
+// rather than one string 
 const CAPACITY_PATTERN = /concurren|channel limit|too many (calls|requests)|rate.?limit|capacity/i;
 
 function outboundCallError(message: string, httpStatus?: number): Error {
