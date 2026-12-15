@@ -1,4 +1,4 @@
-// ops-monitoring v1 — canonical copy: github.com/your-org/ops/templates/ops-monitoring.ts
+// ops-monitoring v1
 // Copy this file into <project>/infra/lib/ and wire it after your Lambdas are
 // defined. Alarms publish to the shared "ops-alerts" SNS topic (OpsStack in
 // the ops repo), whose triage Lambda files deduped GitHub issues.
@@ -63,7 +63,7 @@ export interface MonitoredFn {
 export type OpsMonitoringMode = "prelaunch" | "live";
 
 export interface OpsMonitoringProps {
-  /** Short project slug used in alarm names, e.g. "submitbox". */
+  /** Short project slug used in alarm names, e.g. "callpilot". */
   project: string;
   /** GitHub repo that should receive bug issues, e.g. "your-org/callpilot". */
   repo: string;

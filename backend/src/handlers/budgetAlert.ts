@@ -4,14 +4,14 @@ import type { SNSEvent } from "aws-lambda";
 // Adapter: AWS Budgets → the shared ops failure pipeline.
 //
 // AWS Budgets publishes PLAIN TEXT to SNS, but the triage Lambda behind
-// `ops-alerts` (your-org/ops) does JSON.parse(record.Sns.Message)
+// `ops-alerts` does JSON.parse(record.Sns.Message)
 // and reads CloudWatch-alarm fields off it. Pointing the budget straight at
 // ops-alerts would therefore crash triage on every threshold crossing and the
-// alert would never reach alert channel — and Budgets can only publish to a topic
+// alert would never reach the alert channel — and Budgets can only publish to a topic
 // whose policy names budgets.amazonaws.com, which ops-alerts (owned by another
 // stack) does not. So the budget notifies our own topic and this function
 // re-publishes it in the alarm shape triage understands, landing budget
-// breaches in the same alert channel + auto-bug channel as the Lambda alarms.
+// breaches in the same alert + auto-bug channel as the Lambda alarms.
 
 const sns = new SNSClient({});
 

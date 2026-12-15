@@ -12,7 +12,7 @@ function Fallback() {
 }
 
 // Reports React render errors (which window.onerror never sees — React swallows
-// them at the boundary) to the ops beacon via the global installed by /beacon.js.
+// them at the boundary) to window.__opsReportError, if an error reporter is installed.
 export class OpsErrorBoundary extends React.Component<
   { children: React.ReactNode },
   { hasError: boolean }

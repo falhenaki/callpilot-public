@@ -520,7 +520,7 @@ export class CallPilotStack extends cdk.Stack {
 
     // AWS Budgets can only notify an SNS topic whose access policy names
     // budgets.amazonaws.com. ops-alerts is owned by another stack
-    // (your-org/ops) and has no policy resource of its own, so
+    // and has no policy resource of its own, so
     // attaching one from here would replace its default policy and risk
     // silencing the whole fleet's alerting. The budget gets its own topic, and
     // BudgetAlertFn forwards from there into ops-alerts.

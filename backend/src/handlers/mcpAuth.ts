@@ -156,7 +156,7 @@ async function register(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyR
   if (!(await incrementDcrCount(MAX_DCR_CLIENTS))) {
     return json(429, {
       error: "invalid_client_metadata",
-      error_description: "Registration limit reached — contact support@callpilot.example.com",
+      error_description: "Registration limit reached — contact support@example.com",
     });
   }
 
